@@ -1,6 +1,10 @@
 name: Core tests
 on:
   workflow_call:
+    inputs:
+      source_ref:
+        type: string
+        required: false
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +15,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.source_ref || github.ref }}
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev libboost-test-dev libevent-dev libsqlite3-dev
       - name: Build test binaries
