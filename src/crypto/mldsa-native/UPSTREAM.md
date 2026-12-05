@@ -1,0 +1,1 @@
+Qbitcoin builds the portable C single compilation unit from mldsa-native v2.1.0 with the ML-DSA-87 parameter set. The imported files match upstream commit `c9999d77599a9f0f0281ad745ad59a83f177b22c`. [Upstream source](https://github.com/pq-code-package/mldsa-native/tree/c9999d77599a9f0f0281ad745ad59a83f177b22c/mldsa) · [License](LICENSE)

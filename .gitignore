@@ -8,6 +8,9 @@
 !/build-aux
 !/build_msvc
 
+# Local qbit regtest chain and wallets.
+/.qbitcoin-regtest/
+
 *.pyc
 
 # Only ignore unexpected patches
@@ -27,3 +30,6 @@ target/
 /guix-build-*
 
 /ci/scratch/
+.DS_Store
+__pycache__/
+.qbit-team/

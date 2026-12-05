@@ -12,6 +12,7 @@
 #include <core_io.h>
 #include <crypto/common.h>
 #include <crypto/hex_base.h>
+#include <crypto/mldsa87.h>
 #include <hash.h>
 #include <index/txindex.h>
 #include <kernel/chainparams.h>
@@ -528,6 +529,7 @@ static RPCMethod decodescript()
             break;
         case TxoutType::NULL_DATA:
         case TxoutType::SCRIPTHASH:
+        case TxoutType::WITNESS_V2_MLDSA87:
         case TxoutType::WITNESS_UNKNOWN:
         case TxoutType::WITNESS_V1_TAPROOT:
         case TxoutType::ANCHOR:
@@ -569,6 +571,7 @@ static RPCMethod decodescript()
                 return true;
             case TxoutType::NULL_DATA:
             case TxoutType::SCRIPTHASH:
+            case TxoutType::WITNESS_V2_MLDSA87:
             case TxoutType::WITNESS_UNKNOWN:
             case TxoutType::WITNESS_V0_KEYHASH:
             case TxoutType::WITNESS_V0_SCRIPTHASH:
@@ -713,15 +716,15 @@ static RPCMethod signrawtransactionwithkey()
     return RPCMethod{
         "signrawtransactionwithkey",
         "Sign inputs for raw transaction (serialized, hex-encoded).\n"
-                "The second argument is an array of base58-encoded private\n"
+                "The second argument is an array of ML-DSA-87 private\n"
                 "keys that will be the only keys used to sign the transaction.\n"
                 "The third optional argument (may be null) is an array of previous transaction outputs that\n"
                 "this transaction depends on but may not yet be in the block chain.\n",
                 {
                     {"hexstring", RPCArg::Type::STR, RPCArg::Optional::NO, "The transaction hex string"},
-                    {"privkeys", RPCArg::Type::ARR, RPCArg::Optional::NO, "The base58-encoded private keys for signing",
+                    {"privkeys", RPCArg::Type::ARR, RPCArg::Optional::NO, "The ML-DSA-87 signing seeds",
                         {
-                            {"privatekey", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "private key in base58-encoding"},
+                            {"privatekey", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "mldsa87: followed by the 32-byte signing seed in hex"},
                         },
                         },
                     {"prevtxs", RPCArg::Type::ARR, RPCArg::Optional::OMITTED, "The previous dependent transaction outputs",
@@ -738,7 +741,7 @@ static RPCMethod signrawtransactionwithkey()
                                 },
                         },
                         },
-                    {"sighashtype", RPCArg::Type::STR, RPCArg::DefaultHint{"DEFAULT for Taproot, ALL otherwise"}, "The signature hash type. Must be one of:\n"
+                    {"sighashtype", RPCArg::Type::STR, RPCArg::DefaultHint{"DEFAULT for ML-DSA-87"}, "The signature hash type. Must be one of:\n"
             "       \"DEFAULT\"\n"
             "       \"ALL\"\n"
             "       \"NONE\"\n"
@@ -784,16 +787,13 @@ static RPCMethod signrawtransactionwithkey()
     FlatSigningProvider keystore;
     const UniValue& keys = request.params[1].get_array();
     for (unsigned int idx = 0; idx < keys.size(); ++idx) {
-        UniValue k = keys[idx];
-        CKey key = DecodeSecret(k.get_str());
-        if (!key.IsValid()) {
-            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid private key");
-        }
-
-        CPubKey pubkey = key.GetPubKey();
-        CKeyID key_id = pubkey.GetID();
-        keystore.pubkeys.emplace(key_id, pubkey);
-        keystore.keys.emplace(key_id, key);
+        std::string_view encoded{keys[idx].get_str()};
+        if (!encoded.starts_with("mldsa87:")) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected an mldsa87: signing seed");
+        encoded.remove_prefix(8);
+        auto seed = DecodeMLDSA87Seed(encoded);
+        mldsa87::PubKey pub;
+        if (!seed || !mldsa87::PublicKey(*seed, pub)) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid ML-DSA-87 signing seed");
+        keystore.mldsa87_seeds.emplace(mldsa87::Commitment(pub), std::move(*seed));
     }
 
     // Fetch previous transactions (inputs):

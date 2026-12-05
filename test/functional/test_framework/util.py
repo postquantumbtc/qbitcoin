@@ -336,14 +336,14 @@ def get_binary_paths(config):
 
     paths = types.SimpleNamespace()
     binaries = {
-        "bitcoin": "BITCOIN_BIN",
-        "bitcoind": "BITCOIND",
-        "bench_bitcoin": "BITCOIN_BENCH",
-        "bitcoin-cli": "BITCOINCLI",
-        "bitcoin-util": "BITCOINUTIL",
-        "bitcoin-tx": "BITCOINTX",
-        "bitcoin-chainstate": "BITCOINCHAINSTATE",
-        "bitcoin-wallet": "BITCOINWALLET",
+        "qbit-core": "BITCOIN_BIN",
+        "qbitd": "BITCOIND",
+        "bench_qbit": "BITCOIN_BENCH",
+        "qbit-cli": "BITCOINCLI",
+        "qbit-util": "BITCOINUTIL",
+        "qbit-tx": "BITCOINTX",
+        "qbit-chainstate": "BITCOINCHAINSTATE",
+        "qbit-wallet": "BITCOINWALLET",
     }
     # Set paths to bitcoin core binaries allowing overrides with environment
     # variables.

@@ -36,6 +36,11 @@ bool CheckTransaction(const CTransaction& tx, TxValidationState& state)
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-vout-negative");
         if (txout.nValue > MAX_MONEY)
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-vout-toolarge");
+        // Every spendable output, including the block reward, commits to an ML-DSA-87 key.
+        if (!txout.scriptPubKey.IsPayToMLDSA87() &&
+            (txout.scriptPubKey.empty() || txout.scriptPubKey[0] != OP_RETURN)) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-non-mldsa87-output");
+        }
         nValueOut += txout.nValue;
         if (!MoneyRange(nValueOut))
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-txouttotal-toolarge");

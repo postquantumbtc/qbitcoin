@@ -5,6 +5,8 @@
 
 #include <script/interpreter.h>
 
+#include <crypto/mldsa87.h>
+
 #include <crypto/ripemd160.h>
 #include <crypto/sha1.h>
 #include <crypto/sha256.h>
@@ -1422,11 +1424,8 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
         if (!txTo.vin[inpos].scriptWitness.empty()) {
             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
-                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
-                // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
-                // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
-                // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
-                // but in that case validation will fail as SCRIPT_ERR_WITNESS_UNEXPECTED anyway.
+                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey.IsPayToMLDSA87())) {
+                // Both Taproot and Qbitcoin signatures use the BIP341 transaction-wide hashes.
                 uses_bip341_taproot = true;
             } else {
                 // Treat every spend that's not known to native witness v1 as a Witness v0 spend. This branch may
@@ -1579,6 +1578,22 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
 template bool SignatureHashSchnorr<CTransaction>(uint256&, ScriptExecutionData&, const CTransaction&, uint32_t, uint8_t, SigVersion, const PrecomputedTransactionData&, MissingDataBehavior);
 template bool SignatureHashSchnorr<CMutableTransaction>(uint256&, ScriptExecutionData&, const CMutableTransaction&, uint32_t, uint8_t, SigVersion, const PrecomputedTransactionData&, MissingDataBehavior);
 
+template <class T>
+bool SignatureHashMLDSA87(uint256& hash, const T& tx, unsigned int input, uint8_t hash_type, const PrecomputedTransactionData& cache)
+{
+    ScriptExecutionData execdata;
+    execdata.m_annex_init = true;
+    execdata.m_annex_present = false;
+    uint256 bip341;
+    if (!SignatureHashSchnorr(bip341, execdata, tx, input, hash_type, SigVersion::TAPROOT, cache, MissingDataBehavior::FAIL)) return false;
+    static const HashWriter tag{TaggedHash("Qbitcoin/ML-DSA-87/SigHash")};
+    hash = (HashWriter{tag} << bip341).GetSHA256();
+    return true;
+}
+
+template bool SignatureHashMLDSA87(uint256&, const CMutableTransaction&, unsigned int, uint8_t, const PrecomputedTransactionData&);
+template bool SignatureHashMLDSA87(uint256&, const CTransaction&, unsigned int, uint8_t, const PrecomputedTransactionData&);
+
 int SigHashCache::CacheIndex(int32_t hash_type) const noexcept
 {
     // Note that we do not distinguish between BASE and WITNESS_V0 to determine the cache index,
@@ -1725,6 +1740,20 @@ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vecto
         return false;
 
     return true;
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckMLDSA87Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
+{
+    if (!txdata || (sig.size() != mldsa87::SIG_SIZE && sig.size() != mldsa87::SIG_SIZE + 1)) return false;
+    uint8_t hash_type{SIGHASH_DEFAULT};
+    if (sig.size() > mldsa87::SIG_SIZE) {
+        hash_type = sig.back();
+        if (hash_type == SIGHASH_DEFAULT) return false;
+        sig = sig.first(mldsa87::SIG_SIZE);
+    }
+    uint256 hash;
+    return SignatureHashMLDSA87(hash, *txTo, nIn, hash_type, *txdata) && mldsa87::Verify(pubkey, hash, sig);
 }
 
 template <class T>
@@ -2028,6 +2057,18 @@ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const C
     if (witness == nullptr) {
         witness = &emptyWitness;
     }
+    // This native program is mandatory from genesis, including when a caller omits historical script flags.
+    if (scriptPubKey.IsPayToMLDSA87()) {
+        if (!scriptSig.empty()) return set_error(serror, SCRIPT_ERR_WITNESS_MALLEATED);
+        if (witness->size() != 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
+        const auto pubkey = witness->back();
+        if (pubkey.size() != mldsa87::PUBKEY_SIZE ||
+            !std::ranges::equal(mldsa87::Commitment(pubkey), std::span{scriptPubKey}.subspan(2))) {
+            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
+        }
+        if (!checker.CheckMLDSA87Signature((*witness)[0], pubkey)) return set_error(serror, SCRIPT_ERR_MLDSA87_SIG);
+        return set_success(serror);
+    }
     bool hadWitness = false;
 
     set_error(serror, SCRIPT_ERR_UNKNOWN_ERROR);
@@ -2162,6 +2203,7 @@ size_t static WitnessSigOps(int witversion, const std::vector<unsigned char>& wi
 
 size_t CountWitnessSigOps(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness& witness, script_verify_flags flags)
 {
+    if (scriptPubKey.IsPayToMLDSA87()) return 1;
     if ((flags & SCRIPT_VERIFY_WITNESS) == 0) {
         return 0;
     }

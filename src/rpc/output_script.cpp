@@ -144,6 +144,8 @@ static RPCMethod createmultisig()
             auto output_type{ParseOutputType(address_type)};
             if (!output_type) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, tfm::format("Unknown address type '%s'", address_type));
+            } else if (output_type == OutputType::MLDSA87) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "ML-DSA-87 witness programs commit to a single public key");
             } else if (output_type.value() == OutputType::BECH32M) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "createmultisig cannot create bech32m multisig addresses");
             }
@@ -224,7 +226,7 @@ static RPCMethod getdescriptorinfo()
             result.pushKV("checksum", GetDescriptorChecksum(request.params[0].get_str()));
             result.pushKV("isrange", descs.at(0)->IsRange());
             result.pushKV("issolvable", descs.at(0)->IsSolvable());
-            result.pushKV("hasprivatekeys", provider.keys.size() > 0);
+            result.pushKV("hasprivatekeys", !provider.keys.empty() || !provider.mldsa87_seeds.empty());
             return result;
         },
     };

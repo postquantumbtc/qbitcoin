@@ -7,11 +7,14 @@
 #ifndef BITCOIN_CONFIG_H
 #define BITCOIN_CONFIG_H
 
+/* Include the regression-test chain selector in test builds. */
+#cmakedefine01 BUILD_TESTS
+
 /* Version Build */
 #define CLIENT_VERSION_BUILD @CLIENT_VERSION_BUILD@
 
 /* Version is release */
-#define CLIENT_VERSION_IS_RELEASE @CLIENT_VERSION_IS_RELEASE@
+#cmakedefine01 CLIENT_VERSION_IS_RELEASE
 
 /* Major version */
 #define CLIENT_VERSION_MAJOR @CLIENT_VERSION_MAJOR@

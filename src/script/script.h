@@ -544,6 +544,7 @@ public:
      * OP_1 <0x4e73>
      */
     bool IsPayToAnchor() const;
+    bool IsPayToMLDSA87() const { return size() == 34 && (*this)[0] == OP_2 && (*this)[1] == 32; }
     /** Checks if output of IsWitnessProgram comes from a P2A output script
      */
     static bool IsPayToAnchor(int version, const std::vector<unsigned char>& program);

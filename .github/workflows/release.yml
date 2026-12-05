@@ -1,0 +1,102 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+  package:
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x86_64 }
+          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: windows-2022, platform: windows-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev libsqlite3-dev libevent-dev
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          brew list boost >/dev/null 2>&1 || brew install boost
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+      - name: Configure production binaries
+        run: |
+          args=(-DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DBUILD_GUI=OFF -DWITH_ZMQ=OFF -DENABLE_IPC=OFF -DENABLE_WALLET=ON -DBUILD_WALLET_TOOL=ON -DBUILD_UTIL=ON -DBUILD_TX=ON -DCLIENT_VERSION_IS_RELEASE=ON)
+          case "$RUNNER_OS" in
+            Windows)
+              if [[ -z "${VCPKG_ROOT:-}" ]]; then export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"; fi
+              cmake -S . -B build --preset windows-static -G 'Visual Studio 17 2022' -A x64 -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON -DVCPKG_MANIFEST_FEATURES=wallet "${args[@]}"
+              ;;
+            macOS)
+              sdk=$(xcrun --sdk macosx --show-sdk-path)
+              cmake -S . -B build -G Ninja -DSQLite3_LIBRARY="$sdk/usr/lib/libsqlite3.tbd" -DSQLite3_INCLUDE_DIR="$sdk/usr/include" "${args[@]}"
+              ;;
+            *) cmake -S . -B build -G Ninja "${args[@]}" ;;
+          esac
+      - name: Build the node, CLI and utilities
+        run: cmake --build build --config Release --parallel 3 --target qbitd qbit-cli qbit-core qbit-tx qbit-util qbit-wallet
+      - name: Check native binaries and package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TAG: ${{ github.ref_name }}
+        run: python contrib/release/package.py --build build --output out --platform "$PLATFORM" --tag "$TAG"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: assets-${{ matrix.platform }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: [test, package]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: assets-*
+          path: out
+          merge-multiple: true
+      - name: Publish verified release assets
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          sha256sum --check SHA256SUMS
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ "$draft" == false ]]; then
+            echo "Release already published."
+            exit 0
+          fi
+          if [[ "$draft" != true ]]; then
+            gh release create "$TAG" --verify-tag --draft --title "Qbitcoin Core $TAG" --notes "Release assets and SHA-256 checksums are attached."
+          fi
+          gh release upload "$TAG" ./* --clobber
+          gh release edit "$TAG" --draft=false

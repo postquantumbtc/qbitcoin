@@ -13,6 +13,13 @@ function(install_binary_component component)
     ""                          # multi_value_keywords
   )
   set(target_name ${component})
+  if(component STREQUAL "bitcoin")
+    set(public_name qbit-core)
+  else()
+    string(REPLACE "bitcoin" "qbit" public_name "${component}")
+  endif()
+  set_target_properties(${target_name} PROPERTIES OUTPUT_NAME "${public_name}")
+  add_custom_target(${public_name} DEPENDS ${target_name})
   if(IC_INTERNAL)
     set(runtime_dest ${CMAKE_INSTALL_LIBEXECDIR})
   else()
@@ -25,6 +32,7 @@ function(install_binary_component component)
   if(INSTALL_MAN AND IC_HAS_MANPAGE)
     install(FILES ${PROJECT_SOURCE_DIR}/doc/man/${target_name}.1
       DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+      RENAME ${public_name}.1
       COMPONENT ${component}
     )
   endif()

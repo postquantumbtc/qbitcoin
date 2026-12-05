@@ -11,6 +11,7 @@
 #include <common/system.h>
 #include <logging.h>
 #include <node/context.h>
+#include <policy/feerate.h>
 #include <rpc/protocol.h>
 #include <rpc/server_util.h>
 #include <rpc/util.h>
@@ -561,7 +562,7 @@ static RPCResult OpenRPCDocResult()
                             {
                                 {RPCResult::Type::STR, "name", "Result name."},
                                 {RPCResult::Type::ANY, "schema", "JSON Schema for the result. Numeric schemas may include "
-                                    "\"x-bitcoin-unit\" property: \"amount\" which denotes a Bitcoin amount in BTC."},
+                                    "\"x-bitcoin-unit\" property: \"amount\" which denotes an amount in " + CURRENCY_UNIT + "."},
                             }},
                         {RPCResult::Type::STR, "x-bitcoin-category", "RPC category."},
                     }}}},

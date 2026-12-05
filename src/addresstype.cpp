@@ -86,6 +86,9 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
         addressRet = tap;
         return true;
     }
+    case TxoutType::WITNESS_V2_MLDSA87:
+        addressRet = WitnessV2MLDSA87{uint256{vSolutions[0]}};
+        return true;
     case TxoutType::ANCHOR: {
         addressRet = PayToAnchor();
         return true;

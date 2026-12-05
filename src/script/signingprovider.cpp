@@ -5,6 +5,9 @@
 
 #include <script/signingprovider.h>
 
+#include <crypto/hex_base.h>
+#include <crypto/mldsa87.h>
+
 #include <musig.h>
 #include <script/interpreter.h>
 #include <script/keyorigin.h>
@@ -36,6 +39,23 @@ bool HidingSigningProvider::GetCScript(const CScriptID& scriptid, CScript& scrip
 bool HidingSigningProvider::GetPubKey(const CKeyID& keyid, CPubKey& pubkey) const
 {
     return m_provider->GetPubKey(keyid, pubkey);
+}
+
+std::optional<MLDSA87Seed> DecodeMLDSA87Seed(std::string_view hex)
+{
+    if (hex.size() != 2 * mldsa87::SEED_SIZE) return std::nullopt;
+    MLDSA87Seed seed(mldsa87::SEED_SIZE);
+    for (size_t i = 0; i < seed.size(); ++i) {
+        const int hi = HexDigit(hex[2 * i]), lo = HexDigit(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0) return std::nullopt;
+        seed[i] = static_cast<unsigned char>((hi << 4) | lo);
+    }
+    return seed;
+}
+
+bool HidingSigningProvider::GetMLDSA87Seed(const uint256& id, MLDSA87Seed& seed) const
+{
+    return !m_hide_secret && m_provider->GetMLDSA87Seed(id, seed);
 }
 
 bool HidingSigningProvider::GetKey(const CKeyID& keyid, CKey& key) const
@@ -98,6 +118,11 @@ bool FlatSigningProvider::HaveKey(const CKeyID &keyid) const
     CKey key;
     return LookupHelper(keys, keyid, key);
 }
+bool FlatSigningProvider::GetMLDSA87Seed(const uint256& id, MLDSA87Seed& seed) const
+{
+    return LookupHelper(mldsa87_seeds, id, seed);
+}
+
 bool FlatSigningProvider::GetKey(const CKeyID& keyid, CKey& key) const { return LookupHelper(keys, keyid, key); }
 bool FlatSigningProvider::GetTaprootSpendData(const XOnlyPubKey& output_key, TaprootSpendData& spenddata) const
 {
@@ -152,6 +177,7 @@ FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
     scripts.merge(b.scripts);
     pubkeys.merge(b.pubkeys);
     keys.merge(b.keys);
+    mldsa87_seeds.merge(b.mldsa87_seeds);
     origins.merge(b.origins);
     tr_trees.merge(b.tr_trees);
     aggregate_pubkeys.merge(b.aggregate_pubkeys);
@@ -317,6 +343,14 @@ bool MultiSigningProvider::GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info
 {
     for (const auto& provider: m_providers) {
         if (provider->GetKeyOrigin(keyid, info)) return true;
+    }
+    return false;
+}
+
+bool MultiSigningProvider::GetMLDSA87Seed(const uint256& id, MLDSA87Seed& seed) const
+{
+    for (const auto& provider : m_providers) {
+        if (provider->GetMLDSA87Seed(id, seed)) return true;
     }
     return false;
 }

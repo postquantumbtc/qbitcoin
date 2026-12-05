@@ -246,6 +246,8 @@ void CoinsResult::Add(OutputType type, const COutput& out)
 static OutputType GetOutputType(TxoutType type, bool is_from_p2sh)
 {
     switch (type) {
+        case TxoutType::WITNESS_V2_MLDSA87:
+            return OutputType::MLDSA87;
         case TxoutType::WITNESS_V1_TAPROOT:
             return OutputType::BECH32M;
         case TxoutType::WITNESS_V0_KEYHASH:

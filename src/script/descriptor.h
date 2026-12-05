@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -37,6 +38,9 @@ private:
     ExtPubKeyMap m_last_hardened_xpubs;
 
 public:
+    // Public commitments let a locked wallet consume its precomputed address pool.
+    std::map<uint32_t, uint256> mldsa87_commitments;
+
     /** Cache a parent xpub
      *
      * @param[in] key_exp_pos Position of the key expression within the descriptor
@@ -108,6 +112,9 @@ public:
  */
 struct Descriptor {
     virtual ~Descriptor() = default;
+
+    /** Root commitment of a ranged Qbitcoin descriptor. */
+    virtual std::optional<uint256> MLDSA87Root() const { return {}; }
 
     /** Whether the expansion of this descriptor depends on the position. */
     virtual bool IsRange() const = 0;
@@ -235,6 +242,9 @@ std::vector<std::unique_ptr<Descriptor>> Parse(std::string_view descriptor, Flat
  * - If it does not already have one, return the checksum that would need to be added.
  */
 std::string GetDescriptorChecksum(const std::string& descriptor);
+
+/** Construct a ranged Qbitcoin descriptor from the SHA-256 commitment to its secret root. */
+std::unique_ptr<Descriptor> MakeMLDSA87WalletDescriptor(const uint256& root_id);
 
 /** Find a descriptor for the specified `script`, using information from `provider` where possible.
  *

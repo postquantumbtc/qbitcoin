@@ -72,8 +72,8 @@ struct BlockCreateOptions {
      */
     size_t coinbase_output_max_additional_sigops{DEFAULT_COINBASE_OUTPUT_MAX_ADDITIONAL_SIGOPS};
     /**
-     * Script to put in the coinbase transaction. The default is an
-     * anyone-can-spend dummy.
+     * Script to put in the coinbase transaction. The default burns the reward
+     * when a template caller does not supply an ML-DSA-87 payout script.
      *
      * Should only be used for tests, when the default doesn't suffice.
      *
@@ -86,7 +86,7 @@ struct BlockCreateOptions {
      * The size and sigops are not checked against
      * coinbase_max_additional_weight and coinbase_output_max_additional_sigops.
      */
-    CScript coinbase_output_script{CScript() << OP_TRUE};
+    CScript coinbase_output_script{CScript() << OP_RETURN};
     /**
      * Whether to call TestBlockValidity() at the end of CreateNewBlock().
      * Should only be disabled for tests / benchmarks.

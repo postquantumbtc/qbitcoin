@@ -53,6 +53,7 @@ add_executable(test_bitcoin
   fs_tests.cpp
   getarg_tests.cpp
   hash_tests.cpp
+  mldsa87_tests.cpp
   headers_sync_chainwork_tests.cpp
   httpserver_tests.cpp
   i2p_tests.cpp

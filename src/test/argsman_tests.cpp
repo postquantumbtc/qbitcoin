@@ -67,7 +67,7 @@ struct TestArgsManager : public ArgsManager
 };
 
 //! Test GetSetting and GetArg type coercion, negation, and default value handling.
-class CheckValueTest : public TestChain100Setup
+class CheckValueTest : public BasicTestingSetup
 {
 public:
     struct Expect {
@@ -744,24 +744,24 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
     BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "main");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_testnet4, error));
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_regtest, error));
     BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "regtest");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_test_no_reg, error));
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_both, error));
     BOOST_CHECK_THROW(test_args.GetChainTypeString(), std::runtime_error);
 
     BOOST_CHECK(test_args.ParseParameters(0, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_regtest, error));
     test_args.ReadConfigString(testnetconf);
@@ -769,7 +769,7 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_test_no_reg, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_both, error));
     test_args.ReadConfigString(testnetconf);
@@ -781,11 +781,11 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
 
     BOOST_CHECK(test_args.ParseParameters(0, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_regtest, error));
     test_args.ReadConfigString(testnetconf);
@@ -793,11 +793,27 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_test_no_reg, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "testnet4");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_both, error));
     test_args.ReadConfigString(testnetconf);
     BOOST_CHECK_THROW(test_args.GetChainTypeString(), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(chernobyl_config)
+{
+    TestArgsManager args;
+    args.SetupArgs({{"-chain", ArgsManager::ALLOW_ANY}, {"-peer", ArgsManager::ALLOW_ANY}});
+    for (const char* selector : {"-chain=chernobyl", "-chain=testnet4"}) {
+        const char* argv[] = {"cmd", selector};
+        std::string error;
+        BOOST_REQUIRE(args.ParseParameters(2, argv, error));
+        BOOST_CHECK_EQUAL(args.GetChainTypeString(), "chernobyl");
+        args.SelectConfigNetwork(args.GetChainTypeString());
+        args.ReadConfigString("testnet4.peer=a\n[testnet4]\npeer=b\n[chernobyl]\npeer=c\n");
+        BOOST_CHECK(args.GetUnrecognizedSections().empty());
+        BOOST_CHECK(args.GetArgs("-peer") == std::vector<std::string>({"a", "b", "c"}));
+    }
 }
 
 // Test different ways settings can be merged, and verify results. This test can
@@ -996,7 +1012,7 @@ BOOST_FIXTURE_TEST_CASE(util_ArgsMerge, ArgsMergeTestingSetup)
     // Results file is formatted like:
     //
     //   <input> || <IsArgSet/IsArgNegated/GetArg output> | <GetArgs output> | <GetUnsuitableSectionOnlyArgs output>
-    BOOST_CHECK_EQUAL(out_sha_hex, "f1ee5ab094cc43d16a6086fa7f2c10389e0f99902616b31bbf29189972ad1473");
+    BOOST_CHECK_EQUAL(out_sha_hex, "a103abdd9a4c9a2ce080340faad9bf854a549251c6566243884b7c182372525b");
 }
 
 // Similar test as above, but for ArgsManager::GetChainTypeString function.
@@ -1098,7 +1114,7 @@ BOOST_FIXTURE_TEST_CASE(util_ChainMerge, ChainMergeTestingSetup)
     // Results file is formatted like:
     //
     //   <input> || <output>
-    BOOST_CHECK_EQUAL(out_sha_hex, "c0e33aab0c74e040ddcee9edad59e8148d8e1cacb3cccd9ea1a1f485cb6bad21");
+    BOOST_CHECK_EQUAL(out_sha_hex, "e83de3aaec855785c4b7779cfdb5f02a5bf6f1283841ce3493655db390f40e47");
 }
 
 BOOST_AUTO_TEST_CASE(util_ReadWriteSettings)

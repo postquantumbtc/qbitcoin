@@ -280,6 +280,11 @@ private:
     PubKeyMap m_map_pubkeys GUARDED_BY(cs_desc_man);
     int32_t m_max_cached_index = -1;
 
+    MLDSA87Seed m_mldsa87_root GUARDED_BY(cs_desc_man);
+    std::vector<unsigned char> m_crypted_mldsa87_root GUARDED_BY(cs_desc_man);
+    FlatSigningProvider GetMasterProvider() const EXCLUSIVE_LOCKS_REQUIRED(cs_desc_man);
+    bool AddMLDSA87Root(WalletBatch& batch, const MLDSA87Seed& root) EXCLUSIVE_LOCKS_REQUIRED(cs_desc_man);
+    bool DecryptMLDSA87Root(const CKeyingMaterial& key, MLDSA87Seed& root) const EXCLUSIVE_LOCKS_REQUIRED(cs_desc_man);
     KeyMap m_map_keys GUARDED_BY(cs_desc_man);
     CryptedKeyMap m_map_crypted_keys GUARDED_BY(cs_desc_man);
 
@@ -340,10 +345,11 @@ protected:
     bool TopUpWithDB(WalletBatch& batch, unsigned int size = 0);
 
 public:
+    void LoadMLDSA87Root(bool encrypted, const MLDSA87Seed& data);
     static std::unique_ptr<DescriptorScriptPubKeyMan> LoadFromStorage(WalletStorage& storage, const uint256& id, WalletDescriptor& descriptor, int64_t keypool_size, const KeyMap& keys, const CryptedKeyMap& ckeys);
     static std::unique_ptr<DescriptorScriptPubKeyMan> CreateFromImport(WalletStorage& storage, WalletDescriptor& descriptor, int64_t keypool_size, const FlatSigningProvider& provider);
     static std::unique_ptr<DescriptorScriptPubKeyMan> CreateFromMigration(WalletStorage& storage, WalletBatch& batch, WalletDescriptor& descriptor, int64_t keypool_size, const FlatSigningProvider& provider);
-    static std::unique_ptr<DescriptorScriptPubKeyMan> GenerateNewSingleSig(WalletStorage& storage, WalletBatch& batch, int64_t keypool_size, const CExtKey& master_key, OutputType addr_type, bool internal);
+    static std::unique_ptr<DescriptorScriptPubKeyMan> GenerateNewMLDSA87(WalletStorage& storage, WalletBatch& batch, int64_t keypool_size);
 
     mutable RecursiveMutex cs_desc_man;
 

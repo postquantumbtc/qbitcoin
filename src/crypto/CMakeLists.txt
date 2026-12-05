@@ -10,6 +10,8 @@ add_library(bitcoin_crypto STATIC EXCLUDE_FROM_ALL
   hkdf_sha256_32.cpp
   hmac_sha256.cpp
   hmac_sha512.cpp
+  mldsa87.cpp
+  mldsa-native/mldsa_native.c
   muhash.cpp
   poly1305.cpp
   ripemd160.cpp
@@ -21,6 +23,11 @@ add_library(bitcoin_crypto STATIC EXCLUDE_FROM_ALL
   siphash.cpp
   ../support/cleanse.cpp
   $<$<NOT:$<STREQUAL:${CMAKE_SYSTEM_NAME},Generic>>:../support/lockedpool.cpp>
+)
+
+set_source_files_properties(mldsa87.cpp mldsa-native/mldsa_native.c PROPERTIES
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/mldsa-native"
+  COMPILE_DEFINITIONS "MLD_CONFIG_PARAMETER_SET=87;MLD_CONFIG_NO_RANDOMIZED_API;MLD_CONFIG_CORE_API_ONLY"
 )
 
 target_link_libraries(bitcoin_crypto

@@ -749,10 +749,9 @@ static RPCMethod createwalletdescriptor()
         "The address type must be one that the wallet does not already have a descriptor for."
         + HELP_REQUIRING_PASSPHRASE,
         {
-            {"type", RPCArg::Type::STR, RPCArg::Optional::NO, "The address type the descriptor will produce. Options are " + FormatAllOutputTypes() + "."},
+            {"type", RPCArg::Type::STR, RPCArg::Optional::NO, "The Qbitcoin address type, mldsa87."},
             {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "", {
                 {"internal", RPCArg::Type::BOOL, RPCArg::DefaultHint{"Both external and internal will be generated unless this parameter is specified"}, "Whether to only make one descriptor that is internal (if parameter is true) or external (if parameter is false)"},
-                {"hdkey", RPCArg::Type::STR, RPCArg::DefaultHint{"The HD key used by all other active descriptors"}, "The HD key that the wallet knows the private key of, listed using 'gethdkeys', to use for this descriptor's key"},
             }},
         },
         RPCResult{
@@ -764,8 +763,8 @@ static RPCMethod createwalletdescriptor()
             },
         },
         RPCExamples{
-            HelpExampleCli("createwalletdescriptor", "bech32m")
-            + HelpExampleRpc("createwalletdescriptor", R"("bech32m")")
+            HelpExampleCli("createwalletdescriptor", "mldsa87")
+            + HelpExampleRpc("createwalletdescriptor", R"("mldsa87")")
         },
         [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
         {
@@ -773,13 +772,12 @@ static RPCMethod createwalletdescriptor()
             if (!pwallet) return UniValue::VNULL;
 
             std::optional<OutputType> output_type = ParseOutputType(request.params[0].get_str());
-            if (!output_type) {
-                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[0].get_str()));
+            if (output_type != OutputType::MLDSA87) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Qbitcoin wallet descriptors require mldsa87");
             }
 
             UniValue options{request.params[1].isNull() ? UniValue::VOBJ : request.params[1]};
             UniValue internal_only{options["internal"]};
-            UniValue hdkey{options["hdkey"]};
 
             std::vector<bool> internals;
             if (internal_only.isNull()) {
@@ -792,34 +790,18 @@ static RPCMethod createwalletdescriptor()
             LOCK(pwallet->cs_wallet);
             EnsureWalletIsUnlocked(*pwallet);
 
-            CExtPubKey xpub;
-            if (hdkey.isNull()) {
-                HDPubKeyMap active_xpubs = pwallet->GetHDPubKeys(HDKeyFilter::Active);
-                if (active_xpubs.size() != 1) {
-                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Unable to determine which HD key to use from active descriptors. Please specify with 'hdkey'");
-                }
-                xpub = active_xpubs.begin()->first;
-            } else {
-                xpub = DecodeExtPubKey(hdkey.get_str());
-                if (!xpub.pubkey.IsValid()) {
-                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Unable to parse HD key. Please provide a valid xpub");
-                }
+            if (pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "Cannot generate an ML-DSA-87 root in a watch-only wallet");
             }
-
-            std::optional<CKey> key = pwallet->GetKey(xpub.pubkey.GetID());
-            if (!key) {
-                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Private key for %s is not known", EncodeExtPubKey(xpub)));
-            }
-            CExtKey active_hdkey(xpub, *key);
-
             std::vector<std::reference_wrapper<DescriptorScriptPubKeyMan>> spkms;
-            WalletBatch batch{pwallet->GetDatabase()};
-            for (bool internal : internals) {
-                WalletDescriptor w_desc = GenerateWalletDescriptor(xpub, *output_type, internal);
-                if (!pwallet->GetDescriptorScriptPubKeyMan(w_desc)) {
-                    spkms.emplace_back(pwallet->SetupDescriptorScriptPubKeyMan(batch, active_hdkey, *output_type, internal));
+            if (!RunWithinTxn(pwallet->GetDatabase(), "create ML-DSA-87 descriptor", [&](WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet) {
+                for (bool internal : internals) {
+                    if (!pwallet->GetScriptPubKeyMan(OutputType::MLDSA87, internal)) {
+                        spkms.emplace_back(pwallet->SetupDescriptorScriptPubKeyMan(batch, internal));
+                    }
                 }
-            }
+                return true;
+            })) throw JSONRPCError(RPC_WALLET_ERROR, "Could not persist ML-DSA-87 descriptors");
             if (spkms.empty()) {
                 throw JSONRPCError(RPC_WALLET_ERROR, "Descriptor already exists");
             }

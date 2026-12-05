@@ -97,6 +97,8 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Witness provided for non-witness script";
         case SCRIPT_ERR_WITNESS_PUBKEYTYPE:
             return "Using non-compressed keys in segwit";
+        case SCRIPT_ERR_MLDSA87_SIG:
+            return "Invalid ML-DSA-87 signature";
         case SCRIPT_ERR_SCHNORR_SIG_SIZE:
             return "Invalid Schnorr signature size";
         case SCRIPT_ERR_SCHNORR_SIG_HASHTYPE:

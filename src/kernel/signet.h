@@ -22,11 +22,11 @@ inline const std::vector<uint8_t> SIGNET_DEFAULT_CHALLENGE{
 
 /**
  * Return the message start bytes for a signet: the first four bytes of the
- * double-SHA256 hash of the serialized signet challenge script (BIP325)
+ * domain-separated double-SHA256 hash of the serialized signet challenge.
  */
 inline MessageStartChars GetSignetMessageStart(const std::vector<uint8_t>& signet_challenge)
 {
-    HashWriter h{};
+    HashWriter h{TaggedHash("Qbitcoin/Signet")};
     h << signet_challenge;
     const uint256 hash = h.GetHash();
     MessageStartChars msg_start;

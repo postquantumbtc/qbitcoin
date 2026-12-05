@@ -224,6 +224,7 @@ public:
     WalletBatch(const WalletBatch&) = delete;
     WalletBatch& operator=(const WalletBatch&) = delete;
 
+    bool WriteMLDSA87Root(const uint256& desc_id, bool encrypted, const MLDSA87Seed& data);
     bool WriteName(const std::string& strAddress, const std::string& strName);
     bool EraseName(const std::string& strAddress);
 

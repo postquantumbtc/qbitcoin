@@ -1,3 +1,9 @@
+# Qbitcoin developer documentation
+
+Set up mainnet or Chernobyl, connect peers and open the network's Explorer. [Network operator guide](qbitcoin-networks.md) · [CapRover deployment and PC mining](caprover.md)
+
+Integrate ML-DSA-87 addresses, wallet operations, Core RPC and the Explorer JSON API. [Wallet and API integration guide](qbitcoin-integration.md)
+
 Bitcoin Core
 =============
 

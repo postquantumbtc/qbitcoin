@@ -8,6 +8,8 @@
 #include <attributes.h>
 #include <consensus/consensus.h>
 #include <crypto/hex_base.h>
+#include <crypto/hmac_sha256.h>
+#include <crypto/mldsa87.h>
 #include <crypto/sha256.h>
 #include <hash.h>
 #include <key.h>
@@ -951,7 +953,7 @@ public:
     }
 
     // NOLINTNEXTLINE(misc-no-recursion)
-    bool IsRange() const final
+    bool IsRange() const override
     {
         for (const auto& pubkey : m_pubkey_args) {
             if (pubkey->IsRange()) return true;
@@ -1052,7 +1054,7 @@ public:
     }
 
     // NOLINTNEXTLINE(misc-no-recursion)
-    bool ExpandHelper(int pos, const SigningProvider& arg, const DescriptorCache* read_cache, std::vector<CScript>& output_scripts, FlatSigningProvider& out, DescriptorCache* write_cache) const
+    virtual bool ExpandHelper(int pos, const SigningProvider& arg, const DescriptorCache* read_cache, std::vector<CScript>& output_scripts, FlatSigningProvider& out, DescriptorCache* write_cache) const
     {
         FlatSigningProvider subprovider;
         std::vector<CPubKey> pubkeys;
@@ -1088,7 +1090,7 @@ public:
     }
 
     // NOLINTNEXTLINE(misc-no-recursion)
-    void ExpandPrivate(int pos, const SigningProvider& provider, FlatSigningProvider& out) const final
+    void ExpandPrivate(int pos, const SigningProvider& provider, FlatSigningProvider& out) const override
     {
         for (const auto& p : m_pubkey_args) {
             p->GetPrivKey(pos, provider, out);
@@ -1158,7 +1160,7 @@ public:
         return max_key_expr;
     }
 
-    size_t GetKeyCount() const final
+    size_t GetKeyCount() const override
     {
         size_t count{0};
         std::vector<const DescriptorImpl*> todo = {this};
@@ -1185,6 +1187,85 @@ public:
             if (!sub->CanSelfExpand()) return false;
         }
         return true;
+    }
+};
+
+/** A single key commitment or a range derived from a secret root. No EC public key is exposed. */
+class MLDSA87Descriptor final : public DescriptorImpl
+{
+    const uint256 m_id;
+    const bool m_ranged;
+
+    bool Derive(int pos, const SigningProvider& provider, MLDSA87Seed& child, uint256& commitment) const
+    {
+        MLDSA87Seed root;
+        if (pos < 0 || !provider.GetMLDSA87Seed(m_id, root) || root.size() != mldsa87::SEED_SIZE) return false;
+        static constexpr unsigned char domain[] = "Qbitcoin/ML-DSA-87/child";
+        unsigned char index[4];
+        WriteLE32(index, pos);
+        child.resize(mldsa87::SEED_SIZE);
+        CHMAC_SHA256(root.data(), root.size()).Write(domain, sizeof(domain) - 1).Write(index, sizeof(index)).Finalize(child.data());
+        mldsa87::PubKey pk;
+        if (!mldsa87::PublicKey(child, pk)) return false;
+        commitment = mldsa87::Commitment(pk);
+        return true;
+    }
+
+    std::vector<CScript> MakeScripts(const std::vector<CPubKey>&, std::span<const CScript>, FlatSigningProvider&) const override
+    {
+        return {GetScriptForDestination(WitnessV2MLDSA87{m_id})};
+    }
+
+public:
+    MLDSA87Descriptor(const uint256& id, bool ranged) : DescriptorImpl({}, "mldsa87"), m_id(id), m_ranged(ranged) {}
+    std::unique_ptr<DescriptorImpl> Clone() const override { return std::make_unique<MLDSA87Descriptor>(m_id, m_ranged); }
+    bool IsSingleType() const override { return true; }
+    bool IsRange() const override { return m_ranged; }
+    size_t GetKeyCount() const override { return 1; }
+    bool CanSelfExpand() const override { return !m_ranged; }
+    std::optional<uint256> MLDSA87Root() const override { return m_ranged ? std::optional{m_id} : std::nullopt; }
+    std::optional<OutputType> GetOutputType() const override { return OutputType::MLDSA87; }
+    std::optional<int64_t> ScriptSize() const override { return 34; }
+    std::optional<int64_t> MaxSatisfactionWeight(bool) const override { return mldsa87::MAX_WITNESS_SIZE - 1; }
+    std::optional<int64_t> MaxSatisfactionElems() const override { return 2; }
+
+    bool HavePrivateKeys(const SigningProvider& provider) const override
+    {
+        MLDSA87Seed seed;
+        return provider.GetMLDSA87Seed(m_id, seed);
+    }
+
+    bool ToStringHelper(const SigningProvider* provider, std::string& out, StringType type, const DescriptorCache*) const override
+    {
+        MLDSA87Seed seed;
+        const bool show_private = type == StringType::PRIVATE && m_ranged && provider && provider->GetMLDSA87Seed(m_id, seed);
+        out = "mldsa87(" + (show_private ? "priv:" + HexStr(seed) : HexStr(m_id)) + (m_ranged ? "/*)" : ")");
+        return type != StringType::PRIVATE || show_private;
+    }
+
+    bool ExpandHelper(int pos, const SigningProvider& provider, const DescriptorCache* cache, std::vector<CScript>& scripts,
+                      FlatSigningProvider& out, DescriptorCache* write_cache) const override
+    {
+        if (!m_ranged) return DescriptorImpl::ExpandHelper(pos, provider, cache, scripts, out, write_cache);
+        uint256 id;
+        if (cache) {
+            auto it = cache->mldsa87_commitments.find(pos);
+            if (it == cache->mldsa87_commitments.end()) return false;
+            id = it->second;
+        } else {
+            MLDSA87Seed child;
+            if (!Derive(pos, provider, child, id)) return false;
+            if (write_cache) write_cache->mldsa87_commitments.emplace(pos, id);
+        }
+        scripts = {GetScriptForDestination(WitnessV2MLDSA87{id})};
+        return true;
+    }
+
+    void ExpandPrivate(int pos, const SigningProvider& provider, FlatSigningProvider& out) const override
+    {
+        MLDSA87Seed child;
+        uint256 id;
+        if (m_ranged && Derive(pos, provider, child, id)) out.mldsa87_seeds.emplace(id, std::move(child));
     }
 };
 
@@ -2405,6 +2486,28 @@ std::vector<std::unique_ptr<DescriptorImpl>> ParseScript(uint32_t& key_exp_index
     Assume(ctx == ParseScriptContext::TOP || ctx == ParseScriptContext::P2SH || ctx == ParseScriptContext::P2WSH || ctx == ParseScriptContext::P2TR);
     std::vector<std::unique_ptr<DescriptorImpl>> ret;
     auto expr = Expr(sp);
+    if (ctx == ParseScriptContext::TOP && Func("mldsa87", expr)) {
+        std::string_view arg{expr.data(), expr.size()};
+        const bool ranged = arg.ends_with("/*");
+        if (ranged) arg.remove_suffix(2);
+        const bool secret = arg.starts_with("priv:");
+        if (secret) arg.remove_prefix(5);
+        if (arg.size() != 64 || !IsHex(arg) || (secret && !ranged)) {
+            error = "mldsa87() requires a 32-byte commitment or a ranged 32-byte root";
+            return {};
+        }
+        uint256 id;
+        if (secret) {
+            auto seed = DecodeMLDSA87Seed(arg);
+            if (!seed) return {};
+            id = mldsa87::Commitment(*seed);
+            out.mldsa87_seeds.emplace(id, std::move(*seed));
+        } else {
+            id = uint256{ParseHex(arg)};
+        }
+        ret.emplace_back(std::make_unique<MLDSA87Descriptor>(id, ranged));
+        return ret;
+    }
     if (Func("pk", expr)) {
         auto pubkeys = ParsePubkey(key_exp_index, expr, ctx, out, error);
         if (pubkeys.empty()) {
@@ -2853,6 +2956,9 @@ std::unique_ptr<DescriptorImpl> InferScript(const CScript& script, ParseScriptCo
     std::vector<std::vector<unsigned char>> data;
     TxoutType txntype = Solver(script, data);
 
+    if (ctx == ParseScriptContext::TOP && txntype == TxoutType::WITNESS_V2_MLDSA87) {
+        return std::make_unique<MLDSA87Descriptor>(uint256{data[0]}, false);
+    }
     if (txntype == TxoutType::PUBKEY && (ctx == ParseScriptContext::TOP || ctx == ParseScriptContext::P2SH || ctx == ParseScriptContext::P2WSH)) {
         CPubKey pubkey(data[0]);
         if (auto pubkey_provider = InferPubkey(pubkey, ctx, provider)) {
@@ -3044,6 +3150,11 @@ std::string GetDescriptorChecksum(const std::string& descriptor)
     return ret;
 }
 
+std::unique_ptr<Descriptor> MakeMLDSA87WalletDescriptor(const uint256& root_id)
+{
+    return std::make_unique<MLDSA87Descriptor>(root_id, true);
+}
+
 std::unique_ptr<Descriptor> InferDescriptor(const CScript& script, const SigningProvider& provider)
 {
     return InferScript(script, ParseScriptContext::TOP, provider);
@@ -3102,6 +3213,11 @@ bool DescriptorCache::GetCachedLastHardenedExtPubKey(uint32_t key_exp_pos, CExtP
 DescriptorCache DescriptorCache::MergeAndDiff(const DescriptorCache& other)
 {
     DescriptorCache diff;
+    for (const auto& [index, id] : other.mldsa87_commitments) {
+        const auto [it, inserted] = mldsa87_commitments.emplace(index, id);
+        if (inserted) diff.mldsa87_commitments.emplace(index, id);
+        else if (it->second != id) throw std::runtime_error("Conflicting ML-DSA-87 descriptor cache");
+    }
     for (const auto& parent_xpub_pair : other.GetCachedParentExtPubKeys()) {
         CExtPubKey xpub;
         if (GetCachedParentExtPubKey(parent_xpub_pair.first, xpub)) {

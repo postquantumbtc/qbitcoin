@@ -5,6 +5,9 @@
 
 #include <script/sign.h>
 
+#include <crypto/mldsa87.h>
+#include <random.h>
+
 #include <addresstype.h>
 #include <coins.h>
 #include <consensus/amount.h>
@@ -103,6 +106,25 @@ std::optional<uint256> MutableTransactionSignatureCreator::ComputeSchnorrSignatu
     uint256 hash;
     if (!SignatureHashSchnorr(hash, execdata, m_txto, nIn, m_options.sighash_type, sigversion, *m_txdata, MissingDataBehavior::FAIL)) return std::nullopt;
     return hash;
+}
+
+bool MutableTransactionSignatureCreator::CreateMLDSA87Witness(const SigningProvider& provider, const uint256& id, CScriptWitness& witness) const
+{
+    MLDSA87Seed seed;
+    uint256 hash;
+    const int type = m_options.sighash_type;
+    if (!m_txdata || type < 0 || type > 255 || !provider.GetMLDSA87Seed(id, seed) ||
+        !SignatureHashMLDSA87(hash, m_txto, nIn, type, *m_txdata)) return false;
+
+    std::array<unsigned char, 32> randomness;
+    GetStrongRandBytes(randomness);
+    mldsa87::PubKey pubkey;
+    mldsa87::Signature sig;
+    if (!mldsa87::Sign(seed, hash, randomness, pubkey, sig) || mldsa87::Commitment(pubkey) != id) return false;
+    std::vector<unsigned char> encoded(sig.begin(), sig.end());
+    if (type != SIGHASH_DEFAULT) encoded.push_back(type);
+    witness = CScriptWitness{{std::move(encoded), {pubkey.begin(), pubkey.end()}}};
+    return true;
 }
 
 bool MutableTransactionSignatureCreator::CreateSchnorrSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const XOnlyPubKey& pubkey, const uint256* leaf_hash, const uint256* merkle_root, SigVersion sigversion) const
@@ -721,6 +743,10 @@ static bool SignStep(const SigningProvider& provider, const BaseSignatureCreator
         sigdata.missing_witness_script = uint256(vSolutions[0]);
         return false;
 
+    case TxoutType::WITNESS_V2_MLDSA87:
+        if (!sigdata.mldsa87_witness.empty() && VerifyScript({}, scriptPubKey, &sigdata.mldsa87_witness, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker())) return true;
+        return creator.CreateMLDSA87Witness(provider, uint256{vSolutions[0]}, sigdata.mldsa87_witness);
+
     case TxoutType::WITNESS_V1_TAPROOT:
         return SignTaproot(provider, creator, WitnessV1Taproot(XOnlyPubKey{vSolutions[0]}), sigdata, ret);
 
@@ -800,6 +826,10 @@ bool ProduceSignature(const SigningProvider& provider, const BaseSignatureCreato
         sigdata.scriptWitness = CScriptWitness{result};
         sigdata.witness = true;
         result.clear();
+    } else if (whichType == TxoutType::WITNESS_V2_MLDSA87 && !P2SH) {
+        sigdata.witness = true;
+        sigdata.scriptWitness = sigdata.mldsa87_witness;
+        result.clear();
     } else if (whichType == TxoutType::WITNESS_V1_TAPROOT && !P2SH) {
         sigdata.witness = true;
         if (solved) {
@@ -861,6 +891,12 @@ SignatureData DataFromTransaction(const CMutableTransaction& tx, unsigned int nI
     assert(tx.vin.size() > nIn);
     data.scriptSig = tx.vin[nIn].scriptSig;
     data.scriptWitness = tx.vin[nIn].scriptWitness;
+    if (txout.scriptPubKey.IsPayToMLDSA87()) {
+        // Verification needs all spent outputs. Preserve the witness until ProduceSignature has them.
+        data.witness = true;
+        data.mldsa87_witness = data.scriptWitness;
+        return data;
+    }
     Stacks stack(data);
 
     // Get signatures
@@ -939,6 +975,7 @@ void SignatureData::MergeSignatureData(SignatureData sigdata)
     if (witness_script.empty() && !sigdata.witness_script.empty()) {
         witness_script = sigdata.witness_script;
     }
+    if (mldsa87_witness.empty()) mldsa87_witness = std::move(sigdata.mldsa87_witness);
     signatures.insert(std::make_move_iterator(sigdata.signatures.begin()), std::make_move_iterator(sigdata.signatures.end()));
 }
 

@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Qbitcoin developers
+# Distributed under the MIT software license, see the accompanying file COPYING.
+"""Manage Qbitcoin mainnet and Chernobyl nodes and mine on this computer."""
+
+import argparse
+import json
+import re
+import socket
+import subprocess
+import sys
+import time
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+from typing import NamedTuple
+
+
+ROOT = Path(__file__).resolve().parent
+BIN = ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"
+
+
+class Network(NamedTuple):
+    genesis: str
+    hrp: str
+    port: int
+    subdir: str
+
+
+NETWORKS = {
+    "main": Network("00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d", "qbc", 9332, ""),
+    "chernobyl": Network("000000003df68208bf350ff2c6ac634afc908138b28a1b730f8193a2e4f5bc50", "chernobyl", 49332, "testnet4"),
+}
+MLDSA87_PUBLIC_KEY_BYTES = 2592
+
+
+class RPCNotFound(RuntimeError):
+    """qbit-cli reported RPC_INVALID_ADDRESS_OR_KEY (-5)."""
+
+
+def amount(text):
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,8})?", text) or Decimal(text) <= 0:
+        raise argparse.ArgumentTypeError("Enter a positive QBIT amount with up to 8 decimal places.")
+    return format(Decimal(text), "f")
+
+
+def transaction_id(text):
+    value = text.strip()
+    if not value:
+        raise argparse.ArgumentTypeError("The transaction ID is empty. Use the ID returned by a successful send command.")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise argparse.ArgumentTypeError("A transaction ID must contain 64 hexadecimal characters (0-9, a-f).")
+    return value.lower()
+
+
+def public_key_descriptor(path, hex_input):
+    try:
+        with path.open("rb") as stream:
+            # Allow a single hex line with a CRLF terminator, and detect oversized files.
+            data = stream.read(2 * MLDSA87_PUBLIC_KEY_BYTES + 3)
+    except OSError as error:
+        raise RuntimeError(f"Could not read public key file {path}: {error.strerror}") from error
+    if hex_input:
+        if not re.fullmatch(rb"[0-9a-fA-F]{5184}(?:\r?\n)?", data):
+            raise RuntimeError("The hex file must contain exactly 5,184 hexadecimal characters on one line.")
+        data = bytes.fromhex(data.decode("ascii"))
+    if len(data) != MLDSA87_PUBLIC_KEY_BYTES:
+        raise RuntimeError("A raw FIPS 204 ML-DSA-87 public key must be 2,592 bytes.")
+    return f"mldsa87({sha256(data).hexdigest()})"
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--network", choices=NETWORKS, default="main", help="Qbitcoin network (default: main)")
+    parser.add_argument("--datadir", type=Path, help="Base Core data directory, before the network subdirectory")
+    parser.add_argument("--rpcport", type=int, help="Local RPC port (default: selected network's port)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("start", help="Start or connect to the node")
+    status = commands.add_parser("status", help="Show chain status and optionally a wallet balance")
+    address = commands.add_parser("address", help="Generate a new receiving address")
+    derive = commands.add_parser("derive-address", help="Derive an address from an external ML-DSA-87 public key")
+    derive.add_argument("file", type=Path, help="File containing a 2,592-byte raw FIPS 204 public key")
+    derive.add_argument("--hex", action="store_true", help="Read the public key as one line of hexadecimal text")
+    send = commands.add_parser("send", help="Send QBIT to an address and print the transaction ID")
+    send.add_argument("address")
+    send.add_argument("amount", type=amount)
+    mine = commands.add_parser("mine", help="Solve proof of work on this computer and submit blocks to Core")
+    mine.add_argument("address", help="ML-DSA-87 reward address for the selected network")
+    mine.add_argument("--blocks", type=int, default=1, help="Stop after this many accepted blocks (default: 1)")
+    mine.add_argument("--rpc-command", help="RPC command prefix, e.g. ssh -T HOST docker exec -i CONTAINER qbitcoin-node cli")
+    tx = commands.add_parser("transaction", help="Find a transaction and show its confirmations")
+    tx.add_argument("txid", type=transaction_id)
+    tx.add_argument("--block", metavar="BLOCK_HASH", type=transaction_id, help="Look up the transaction in this block")
+    for command in (status, address, send, tx):
+        command.add_argument("--wallet", help="Name of a loaded wallet")
+    commands.add_parser("stop", help="Stop the selected node")
+    args = parser.parse_args()
+    if args.rpcport is None:
+        args.rpcport = NETWORKS[args.network].port
+    if not 1 <= args.rpcport <= 65535:
+        parser.error("The RPC port must be between 1 and 65535.")
+    if args.command == "mine" and args.blocks < 1:
+        parser.error("The block count must be positive.")
+    if args.command in ("send", "address") and not args.wallet:
+        parser.error("Select a loaded wallet with --wallet NAME.")
+    if args.datadir is None:
+        args.datadir = Path.home() / ("Library/Application Support/Qbitcoin" if sys.platform == "darwin" else ".qbitcoin")
+    args.datadir = args.datadir.expanduser().resolve()
+    return args
+
+
+def find_node_transaction(txid, rpc_json):
+    try:
+        return rpc_json("getrawtransaction", txid, "1")
+    except RPCNotFound:
+        pass
+    index = rpc_json("getindexinfo", "txindex").get("txindex", {})
+    if not index.get("synced"):
+        raise RuntimeError("Transaction not found in the mempool or index. Supply --block BLOCK_HASH, use the Explorer, or enable txindex.")
+    raise RuntimeError("Transaction not found in the node's mempool or active chain.")
+
+
+def print_node_transaction(tx, rpc_json):
+    block = rpc_json("getblockheader", tx["blockhash"]) if tx.get("blockhash") else None
+    print(f"TXID  {tx['txid']}")
+    if block is None:
+        print("Status  Pending (mempool)")
+    elif block["confirmations"] > 0:
+        print("Status  Confirmed")
+    else:
+        print("Status  Block outside the active chain")
+    for output in tx["vout"]:
+        script = output["scriptPubKey"]
+        print(f"Output {output['n']}  {output['value']:.8f} QBIT  {script.get('address') or script['type']}")
+    print(f"Confirmations  {max(0, block['confirmations']) if block else 0}")
+    if block:
+        print(f"Block  {block['height']}  {tx['blockhash']}")
+
+
+def run(args, bin_dir=BIN):
+    network = NETWORKS[args.network]
+    common = [f"-chain={args.network}", f"-datadir={args.datadir}", f"-rpcport={args.rpcport}"]
+
+    if args.command == "mine":
+        from qbit_miner import mine
+        mine(args, network, bin_dir, common)
+        return
+
+    def rpc(method, *params, wallet=None):
+        cmd = [bin_dir / "qbit-cli", *common, "-rpcconnect=127.0.0.1"]
+        if wallet is not None:
+            cmd.append(f"-rpcwallet={wallet}")
+        result = subprocess.run([*cmd, method, *params], capture_output=True, text=True)
+        if result.returncode:
+            message = result.stderr.strip() or result.stdout.strip()
+            if "error code: -5" in message.splitlines():
+                raise RPCNotFound(message)
+            raise RuntimeError(message)
+        return result.stdout.strip()
+
+    def rpc_json(*params, **options):
+        return json.loads(rpc(*params, **options), parse_float=Decimal)
+
+    if args.command == "start":
+        args.datadir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        genesis = rpc("getblockhash", "0")
+    except RuntimeError as error:
+        if args.command != "start":
+            raise RuntimeError(f"Could not reach {args.network}. Check ./qbit --network {args.network} start.\n{error}") from error
+        # An occupied port may be warming up or belong to a different service.
+        try:
+            with socket.create_connection(("127.0.0.1", args.rpcport), timeout=2):
+                pass
+        except ConnectionRefusedError:
+            pass
+        else:
+            raise RuntimeError(f"RPC port {args.rpcport} is already in use.\n{error}") from error
+        subprocess.run([bin_dir / "qbitd", *common, "-daemonwait",
+                        "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1/32"], check=True)
+        genesis = rpc("getblockhash", "0")
+    if genesis != network.genesis:
+        raise RuntimeError(f"The RPC server's genesis block does not match Qbitcoin {args.network}.")
+    chain = rpc_json("getblockchaininfo")
+    if chain["chain"] != args.network:
+        raise RuntimeError(f"The node reports {chain['chain']}. Upgrade Core to the release for {args.network}.")
+
+    selected_wallet = getattr(args, "wallet", None)
+    if args.command == "start":
+        print(f"Qbitcoin {args.network} ready (127.0.0.1:{args.rpcport}).")
+    elif args.command == "status":
+        print(f"Qbitcoin {chain['chain']} · block {chain['blocks']} · {rpc('getconnectioncount')} peers")
+        print(f"Tip  {chain['bestblockhash']}")
+        if selected_wallet:
+            balance = rpc_json("getbalances", wallet=selected_wallet)["mine"]
+            print(f"{selected_wallet}  {balance['trusted']:.8f} QBIT spendable, "
+                  f"{balance['untrusted_pending']:.8f} QBIT pending, {balance['immature']:.8f} QBIT immature")
+    elif args.command == "address":
+        print(rpc("getnewaddress", wallet=selected_wallet))
+    elif args.command == "derive-address":
+        descriptor = public_key_descriptor(args.file.expanduser(), args.hex)
+        checked = rpc_json("getdescriptorinfo", descriptor)["descriptor"]
+        print(rpc_json("deriveaddresses", checked)[0])
+    elif args.command == "send":
+        address = rpc_json("validateaddress", args.address)
+        if (not address["isvalid"] or not args.address.lower().startswith(network.hrp + "1z")
+                or address.get("witness_version") != 2
+                or len(address.get("witness_program", "")) != 64):
+            raise RuntimeError(
+                f"Invalid Qbitcoin {args.network} recipient address. "
+                f"ML-DSA-87 addresses on this network start with {network.hrp}1z. "
+                "Ask the recipient for an address generated for this network."
+            )
+        print(rpc("sendtoaddress", args.address, args.amount, wallet=selected_wallet))
+    elif args.command == "transaction":
+        if args.block:
+            print_node_transaction(rpc_json("getrawtransaction", args.txid, "1", args.block), rpc_json)
+            return
+        if selected_wallet is None:
+            print_node_transaction(find_node_transaction(args.txid, rpc_json), rpc_json)
+            return
+        try:
+            tx = rpc_json("gettransaction", args.txid, wallet=selected_wallet)
+        except RPCNotFound:
+            tx = find_node_transaction(args.txid, rpc_json)
+            print(f"Source  Node (no record in the {selected_wallet} wallet)")
+            print_node_transaction(tx, rpc_json)
+            return
+        print(f"TXID  {tx['txid']}")
+        for entry in tx["details"]:
+            direction = {"send": "Sent", "receive": "Received"}.get(entry["category"], entry["category"])
+            print(f"{direction}  {abs(entry['amount']):.8f} QBIT  {entry.get('address', '')}")
+        if "fee" in tx:
+            print(f"Fee  {abs(tx['fee']):.8f} QBIT")
+        print(f"Confirmations  {tx['confirmations']}")
+        if "blockheight" in tx:
+            print(f"Block  {tx['blockheight']}")
+    elif args.command == "stop":
+        rpc("stop")
+        pidfile = args.datadir / network.subdir / "qbitd.pid"
+        deadline = time.monotonic() + 30
+        while pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if pidfile.exists():
+            raise RuntimeError("Shutdown requested. The node is still stopping.")
+        print(f"Qbitcoin {args.network} stopped.")
+
+
+if __name__ == "__main__":
+    try:
+        run(arguments())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except FileNotFoundError as error:
+        sys.exit(f"Could not find {error.filename}. Follow the build instructions in README.md.")
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

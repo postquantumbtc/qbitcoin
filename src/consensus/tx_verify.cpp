@@ -181,6 +181,10 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
         const Coin& coin = inputs.AccessCoin(prevout);
         assert(!coin.IsSpent());
 
+        if (!coin.out.scriptPubKey.IsPayToMLDSA87()) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-non-mldsa87-input");
+        }
+
         // If prev is coinbase, check that it's matured
         if (coin.IsCoinBase() && nSpendHeight - coin.nHeight < COINBASE_MATURITY) {
             return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "bad-txns-premature-spend-of-coinbase",

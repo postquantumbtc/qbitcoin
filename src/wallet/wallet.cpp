@@ -2027,6 +2027,7 @@ SigningResult CWallet::SignMessage(const std::string& message, const PKHash& pkh
 
 OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& change_type, const std::vector<CRecipient>& vecSend) const
 {
+    if (m_default_address_type == OutputType::MLDSA87 && !change_type) return OutputType::MLDSA87;
     // If -changetype is specified, always use that change type.
     if (change_type) {
         return *change_type;
@@ -2382,6 +2383,7 @@ bool CWallet::TopUpKeyPool(unsigned int kpSize)
 
 util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, const std::string& label)
 {
+    if (type != OutputType::MLDSA87) return util::Error{Untranslated("Qbitcoin receiving addresses require mldsa87")};
     LOCK(cs_wallet);
     auto spk_man = GetScriptPubKeyMan(type, /*internal=*/false);
     if (!spk_man) {
@@ -2398,6 +2400,7 @@ util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, c
 
 util::Result<CTxDestination> CWallet::GetNewChangeDestination(const OutputType type)
 {
+    if (type != OutputType::MLDSA87) return util::Error{Untranslated("Qbitcoin change addresses require mldsa87")};
     LOCK(cs_wallet);
 
     ReserveDestination reservedest(this, type);
@@ -2715,8 +2718,8 @@ bool CWallet::LoadWalletArgs(std::shared_ptr<CWallet> wallet, const WalletContex
 
     if (!args.GetArg("-addresstype", "").empty()) {
         std::optional<OutputType> parsed = ParseOutputType(args.GetArg("-addresstype", ""));
-        if (!parsed) {
-            error = strprintf(_("Unknown address type '%s'"), args.GetArg("-addresstype", ""));
+        if (parsed != OutputType::MLDSA87) {
+            error = strprintf(_("Unsupported address type '%s' (Qbitcoin requires mldsa87)"), args.GetArg("-addresstype", ""));
             return false;
         }
         wallet->m_default_address_type = parsed.value();
@@ -2724,8 +2727,8 @@ bool CWallet::LoadWalletArgs(std::shared_ptr<CWallet> wallet, const WalletContex
 
     if (!args.GetArg("-changetype", "").empty()) {
         std::optional<OutputType> parsed = ParseOutputType(args.GetArg("-changetype", ""));
-        if (!parsed) {
-            error = strprintf(_("Unknown change type '%s'"), args.GetArg("-changetype", ""));
+        if (parsed != OutputType::MLDSA87) {
+            error = strprintf(_("Unsupported change type '%s' (Qbitcoin requires mldsa87)"), args.GetArg("-changetype", ""));
             return false;
         }
         wallet->m_default_change_type = parsed.value();
@@ -3322,7 +3325,7 @@ void CWallet::ConnectScriptPubKeyManNotifiers()
     }
 }
 
-void CWallet::LoadDescriptorScriptPubKeyMan(uint256 id, WalletDescriptor& desc, const KeyMap& keys, const CryptedKeyMap& ckeys)
+void CWallet::LoadDescriptorScriptPubKeyMan(uint256 id, WalletDescriptor& desc, const KeyMap& keys, const CryptedKeyMap& ckeys, const std::pair<bool, MLDSA87Seed>& pq_root)
 {
     std::unique_ptr<DescriptorScriptPubKeyMan> spk_manager;
     if (IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER)) {
@@ -3330,47 +3333,29 @@ void CWallet::LoadDescriptorScriptPubKeyMan(uint256 id, WalletDescriptor& desc, 
     } else {
         spk_manager = DescriptorScriptPubKeyMan::LoadFromStorage(*this, id, desc, m_keypool_size, keys, ckeys);
     }
+    if (!pq_root.second.empty()) spk_manager->LoadMLDSA87Root(pq_root.first, pq_root.second);
     AddScriptPubKeyMan(id, std::move(spk_manager));
 }
 
-DescriptorScriptPubKeyMan& CWallet::SetupDescriptorScriptPubKeyMan(WalletBatch& batch, const CExtKey& master_key, const OutputType& output_type, bool internal)
+DescriptorScriptPubKeyMan& CWallet::SetupDescriptorScriptPubKeyMan(WalletBatch& batch, bool internal)
 {
     AssertLockHeld(cs_wallet);
     if (IsLocked()) {
         throw std::runtime_error(std::string(__func__) + ": Wallet is locked, cannot setup new descriptors");
     }
-    auto spk_manager = DescriptorScriptPubKeyMan::GenerateNewSingleSig(*this, batch, m_keypool_size, master_key, output_type, internal);
+    auto spk_manager = DescriptorScriptPubKeyMan::GenerateNewMLDSA87(*this, batch, m_keypool_size);
     DescriptorScriptPubKeyMan* out = spk_manager.get();
     uint256 id = spk_manager->GetID();
     AddScriptPubKeyMan(id, std::move(spk_manager));
-    AddActiveScriptPubKeyManWithDb(batch, id, output_type, internal);
+    AddActiveScriptPubKeyManWithDb(batch, id, OutputType::MLDSA87, internal);
     return *out;
-}
-
-void CWallet::SetupDescriptorScriptPubKeyMans(WalletBatch& batch, const CExtKey& master_key)
-{
-    AssertLockHeld(cs_wallet);
-    for (bool internal : {false, true}) {
-        for (OutputType t : OUTPUT_TYPES) {
-            SetupDescriptorScriptPubKeyMan(batch, master_key, t, internal);
-        }
-    }
 }
 
 void CWallet::SetupOwnDescriptorScriptPubKeyMans(WalletBatch& batch)
 {
     AssertLockHeld(cs_wallet);
     assert(!IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER));
-    // Make a seed
-    CKey seed_key = GenerateRandomKey();
-    CPubKey seed = seed_key.GetPubKey();
-    assert(seed_key.VerifyPubKey(seed));
-
-    // Get the extended key
-    CExtKey master_key;
-    master_key.SetSeed(seed_key);
-
-    SetupDescriptorScriptPubKeyMans(batch, master_key);
+    for (bool internal : {false, true}) SetupDescriptorScriptPubKeyMan(batch, internal);
 }
 
 void CWallet::SetupDescriptorScriptPubKeyMans()

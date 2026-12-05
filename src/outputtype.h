@@ -21,6 +21,7 @@ enum class OutputType {
     BECH32,
     BECH32M,
     UNKNOWN,
+    MLDSA87,
 };
 
 inline constexpr auto OUTPUT_TYPES = std::array{
@@ -28,6 +29,7 @@ inline constexpr auto OUTPUT_TYPES = std::array{
     OutputType::P2SH_SEGWIT,
     OutputType::BECH32,
     OutputType::BECH32M,
+    OutputType::MLDSA87,
 };
 
 std::optional<OutputType> ParseOutputType(std::string_view str);

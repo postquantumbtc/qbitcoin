@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Qbitcoin developers
+# Distributed under the MIT software license, see the accompanying file COPYING.
+"""Query a local Qbitcoin node or watch its blocks and mempool."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+BIN = ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"
+CLI = BIN / "qbit-cli"
+# Bound server-side waits so an interrupted terminal releases its RPC worker.
+WAIT_MS = 30_000
+MEMPOOL_INTERVAL = 1.0
+
+
+def output_lines(tx, indent):
+    for output in tx["vout"]:
+        script = output["scriptPubKey"]
+        destination = script.get("address") or script["type"]
+        yield f"{indent}Output {output['n']}  {output['value']:.8f} QBIT  {destination}"
+
+
+def print_block(block):
+    lines = [f"Block {block['height']}  {block['hash']}"]
+    for tx in block["tx"]:
+        label = " (coinbase)" if "coinbase" in tx["vin"][0] else ""
+        lines.append(f"  TX {tx['txid']}{label}")
+        lines.extend(output_lines(tx, "    "))
+    print("\n".join(lines), flush=True)
+
+
+def show_mempool(rpc, previous):
+    txids = json.loads(rpc("getrawmempool"))
+    for txid in txids:
+        if txid in previous:
+            continue
+        lines = [f"Mempool TX {txid}"]
+        try:
+            tx = json.loads(rpc("getrawtransaction", txid, 1), parse_float=Decimal)
+        except subprocess.CalledProcessError as error:
+            # The snapshot still identifies a transaction mined or evicted before lookup.
+            if error.returncode != 5:
+                raise
+        else:
+            lines.extend(output_lines(tx, "  "))
+        print("\n".join(lines), flush=True)
+    return set(txids)
+
+
+def watch(connection, start_height, include_mempool):
+    def rpc(*args):
+        return subprocess.check_output(
+            [*connection, *map(str, args)], text=True, stderr=subprocess.PIPE
+        ).strip()
+
+    last_hash = None
+    mempool = set()
+    next_poll = 0.0
+    while True:
+        wait_ms = WAIT_MS
+        if include_mempool:
+            if time.monotonic() >= next_poll:
+                mempool = show_mempool(rpc, mempool)
+                next_poll = time.monotonic() + MEMPOOL_INTERVAL
+            wait_ms = max(1, int((next_poll - time.monotonic()) * 1000))
+
+        if last_hash is None:
+            try:
+                next_hash = rpc("getblockhash", start_height)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 8:  # RPC_INVALID_PARAMETER for a height above the tip
+                    raise
+                rpc("waitforblockheight", start_height, wait_ms)
+                continue
+        else:
+            header = json.loads(rpc("getblockheader", last_hash))
+            if header["confirmations"] < 0:
+                print(f"Disconnected block {header['height']}  {last_hash}", flush=True)
+                last_hash = header["previousblockhash"] if header["height"] > start_height else None
+                continue
+            next_hash = header.get("nextblockhash")
+            if next_hash is None:
+                rpc("waitfornewblock", wait_ms, last_hash)
+                continue
+
+        block = json.loads(rpc("getblock", next_hash, 2), parse_float=Decimal)
+        if block["confirmations"] > 0:
+            print_block(block)
+            last_hash = next_hash
+
+
+def main(args):
+    parser = argparse.ArgumentParser(prog="qcli", add_help=False, allow_abbrev=False)
+    parser.add_argument("--network", choices=("main", "chernobyl"))
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    opts, flags = parser.parse_known_args(args)
+    command = opts.command
+    native = [flag.lstrip("-") for flag in flags
+              if flag.lstrip("-").partition("=")[0] in ("chain", "regtest", "signet", "testnet", "testnet4")]
+    if any(flag not in ("chain=main", "chain=chernobyl", "chain=testnet4", "testnet4", "testnet4=1") for flag in native):
+        parser.error("Choose main or chernobyl.")
+    if opts.network and native:
+        parser.error("Choose one network with --network or a Core chain option.")
+    if not native:
+        flags.insert(0, f"-chain={opts.network or 'main'}")
+    connection = [str(CLI), "-rpcconnect=127.0.0.1", "-rpcclienttimeout=0"]
+    connection.extend(flags)
+    if command[:1] == ["watch"] or command == ["help", "watch"]:
+        parser = argparse.ArgumentParser(
+            prog="qcli watch", description="Follow blocks and transactions. Press Ctrl+C to stop."
+        )
+        parser.add_argument("height", type=int, help="first block height to display (inclusive)")
+        parser.add_argument("--mempool", action="store_true", help="also show pending transactions seen in one-second mempool snapshots")
+        if command == ["help", "watch"]:
+            parser.print_help()
+            return
+        options = parser.parse_args(command[1:])
+        if not 0 <= options.height <= 2**31 - 1:
+            parser.error("height must be between 0 and 2147483647")
+        watch(connection, options.height, options.mempool)
+        return
+    if args in (["-help"], ["--help"], ["-?"]):
+        print("qcli [--network main|chernobyl] [Core options] COMMAND (default: main)\n"
+              "qcli watch HEIGHT [--mempool]    Follow blocks and transactions from HEIGHT.\n", flush=True)
+    os.execv(CLI, [*connection, *command])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except FileNotFoundError:
+        sys.exit(f"{CLI} was not found. Run `cmake --build build --target qbit-cli` in {ROOT}.")
+    except subprocess.CalledProcessError as error:
+        print(error.stderr.strip(), file=sys.stderr)
+        sys.exit(error.returncode)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        # Python flushes stdout again on exit, even after the reader has closed.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())

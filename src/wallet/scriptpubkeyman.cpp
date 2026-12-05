@@ -5,6 +5,8 @@
 #include <wallet/scriptpubkeyman.h>
 
 #include <coins.h>
+#include <crypto/mldsa87.h>
+#include <random.h>
 #include <hash.h>
 #include <key_io.h>
 #include <node/types.h>
@@ -95,6 +97,7 @@ IsMineResult LegacyWalletIsMineInnerDONOTUSE(const LegacyDataSPKM& keystore, con
     switch (whichType) {
     case TxoutType::NONSTANDARD:
     case TxoutType::NULL_DATA:
+    case TxoutType::WITNESS_V2_MLDSA87:
     case TxoutType::WITNESS_UNKNOWN:
     case TxoutType::WITNESS_V1_TAPROOT:
     case TxoutType::ANCHOR:
@@ -858,9 +861,11 @@ std::unique_ptr<DescriptorScriptPubKeyMan> DescriptorScriptPubKeyMan::LoadFromSt
     return std::unique_ptr<DescriptorScriptPubKeyMan>(new DescriptorScriptPubKeyMan(storage, id, descriptor, keypool_size, keys, ckeys));
 }
 
-std::unique_ptr<DescriptorScriptPubKeyMan> DescriptorScriptPubKeyMan::GenerateNewSingleSig(WalletStorage& storage, WalletBatch& batch, int64_t keypool_size, const CExtKey& master_key, OutputType addr_type, bool internal)
+std::unique_ptr<DescriptorScriptPubKeyMan> DescriptorScriptPubKeyMan::GenerateNewMLDSA87(WalletStorage& storage, WalletBatch& batch, int64_t keypool_size)
 {
-    WalletDescriptor desc = GenerateWalletDescriptor(master_key.Neuter(), addr_type, internal);
+    MLDSA87Seed root(mldsa87::SEED_SIZE);
+    GetStrongRandBytes(root);
+    WalletDescriptor desc(MakeMLDSA87WalletDescriptor(mldsa87::Commitment(root)), GetTime(), 0, 0, 0);
 
     auto spkm = std::unique_ptr<DescriptorScriptPubKeyMan>(new DescriptorScriptPubKeyMan(storage, desc, keypool_size));
 
@@ -868,7 +873,7 @@ std::unique_ptr<DescriptorScriptPubKeyMan> DescriptorScriptPubKeyMan::GenerateNe
     Assert(spkm->m_storage.IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
 
     // Store the master private key, and descriptor
-    if (!spkm->AddDescriptorKeyWithDB(batch, master_key.key, master_key.key.GetPubKey())) {
+    if (!spkm->AddMLDSA87Root(batch, root)) {
         throw std::runtime_error(std::string(__func__) + ": writing descriptor master private key failed");
     }
     if (!batch.WriteDescriptor(spkm->GetID(), spkm->m_wallet_descriptor)) {
@@ -881,7 +886,7 @@ std::unique_ptr<DescriptorScriptPubKeyMan> DescriptorScriptPubKeyMan::GenerateNe
     }
 
     // TopUp
-    spkm->TopUpWithDB(batch);
+    if (!spkm->TopUpWithDB(batch)) throw std::runtime_error("Could not generate the wallet address pool");
 
     spkm->m_storage.UnsetBlankWalletFlag(batch);
     return spkm;
@@ -968,11 +973,71 @@ bool DescriptorScriptPubKeyMan::IsMine(const CScript& script) const
     return m_map_script_pub_keys.contains(script);
 }
 
+void DescriptorScriptPubKeyMan::LoadMLDSA87Root(bool encrypted, const MLDSA87Seed& data)
+{
+    LOCK(cs_desc_man);
+    const auto id = m_wallet_descriptor.descriptor->MLDSA87Root();
+    if (!id || (encrypted ? data.size() != 48 : (data.size() != mldsa87::SEED_SIZE || mldsa87::Commitment(data) != *id))) {
+        throw std::runtime_error("Invalid ML-DSA-87 descriptor root");
+    }
+    if (encrypted) m_crypted_mldsa87_root.assign(data.begin(), data.end());
+    else m_mldsa87_root = data;
+}
+
+bool DescriptorScriptPubKeyMan::DecryptMLDSA87Root(const CKeyingMaterial& key, MLDSA87Seed& root) const
+{
+    AssertLockHeld(cs_desc_man);
+    const auto id = m_wallet_descriptor.descriptor->MLDSA87Root();
+    return id && DecryptSecret(key, m_crypted_mldsa87_root, *id, root) &&
+           root.size() == mldsa87::SEED_SIZE && mldsa87::Commitment(root) == *id;
+}
+
+FlatSigningProvider DescriptorScriptPubKeyMan::GetMasterProvider() const
+{
+    AssertLockHeld(cs_desc_man);
+    FlatSigningProvider provider;
+    provider.keys = GetKeys();
+    const auto id = m_wallet_descriptor.descriptor->MLDSA87Root();
+    if (!id) return provider;
+    if (!m_mldsa87_root.empty()) {
+        provider.mldsa87_seeds.emplace(*id, m_mldsa87_root);
+    } else if (!m_crypted_mldsa87_root.empty()) {
+        MLDSA87Seed root;
+        if (m_storage.WithEncryptionKey([&](const CKeyingMaterial& key) EXCLUSIVE_LOCKS_REQUIRED(cs_desc_man) {
+                return DecryptMLDSA87Root(key, root);
+            })) {
+            provider.mldsa87_seeds.emplace(*id, std::move(root));
+        }
+    }
+    return provider;
+}
+
+bool DescriptorScriptPubKeyMan::AddMLDSA87Root(WalletBatch& batch, const MLDSA87Seed& root)
+{
+    AssertLockHeld(cs_desc_man);
+    const auto id = m_wallet_descriptor.descriptor->MLDSA87Root();
+    if (!id || root.size() != mldsa87::SEED_SIZE || mldsa87::Commitment(root) != *id ||
+        m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
+    if (!m_mldsa87_root.empty() || !m_crypted_mldsa87_root.empty()) return true;
+    if (m_storage.HasEncryptionKeys()) {
+        std::vector<unsigned char> cipher;
+        if (!m_storage.WithEncryptionKey([&](const CKeyingMaterial& key) { return EncryptSecret(key, root, *id, cipher); }) ||
+            !batch.WriteMLDSA87Root(GetID(), true, {cipher.begin(), cipher.end()})) return false;
+        m_crypted_mldsa87_root = std::move(cipher);
+    } else {
+        if (!batch.WriteMLDSA87Root(GetID(), false, root)) return false;
+        m_mldsa87_root = root;
+    }
+    return true;
+}
+
 bool DescriptorScriptPubKeyMan::CheckDecryptionKey(const CKeyingMaterial& master_key)
 {
     LOCK(cs_desc_man);
-    if (!m_map_keys.empty()) {
-        return false;
+    if (!m_mldsa87_root.empty() || !m_map_keys.empty()) return false;
+    if (!m_crypted_mldsa87_root.empty()) {
+        MLDSA87Seed root;
+        if (!DecryptMLDSA87Root(master_key, root)) return false;
     }
 
     bool keyPass = m_map_crypted_keys.empty(); // Always pass when there are no encrypted keys
@@ -1007,6 +1072,13 @@ bool DescriptorScriptPubKeyMan::Encrypt(const CKeyingMaterial& master_key, Walle
         return false;
     }
 
+    if (!m_crypted_mldsa87_root.empty()) return false;
+    std::vector<unsigned char> pq_cipher;
+    if (!m_mldsa87_root.empty()) {
+        const auto id = m_wallet_descriptor.descriptor->MLDSA87Root();
+        if (!id || !EncryptSecret(master_key, m_mldsa87_root, *id, pq_cipher) ||
+            !batch->WriteMLDSA87Root(GetID(), true, {pq_cipher.begin(), pq_cipher.end()})) return false;
+    }
     CryptedKeyMap crypted_keys;
     for (const KeyMap::value_type& key_in : m_map_keys)
     {
@@ -1024,8 +1096,10 @@ bool DescriptorScriptPubKeyMan::Encrypt(const CKeyingMaterial& master_key, Walle
     }
 
     batch->RegisterTxnListener({
-        .on_commit = [this, keys = std::move(crypted_keys)]() mutable {
+        .on_commit = [this, keys = std::move(crypted_keys), pq_cipher = std::move(pq_cipher)]() mutable {
             LOCK(cs_desc_man);
+            m_crypted_mldsa87_root = std::move(pq_cipher);
+            MLDSA87Seed{}.swap(m_mldsa87_root);
             m_map_crypted_keys = std::move(keys);
             m_map_keys.clear();
         },
@@ -1134,8 +1208,7 @@ bool DescriptorScriptPubKeyMan::TopUpWithDB(WalletBatch& batch, unsigned int siz
         new_range_end = 1;
     }
 
-    FlatSigningProvider provider;
-    provider.keys = GetKeys();
+    FlatSigningProvider provider = GetMasterProvider();
 
     uint256 id = GetID();
     for (int32_t i = m_max_cached_index + 1; i < new_range_end; ++i) {
@@ -1261,13 +1334,13 @@ bool DescriptorScriptPubKeyMan::CanGetAddresses(bool internal) const
 bool DescriptorScriptPubKeyMan::HavePrivateKeys() const
 {
     LOCK(cs_desc_man);
-    return m_map_keys.size() > 0 || m_map_crypted_keys.size() > 0;
+    return !m_mldsa87_root.empty() || !m_crypted_mldsa87_root.empty() || !m_map_keys.empty() || !m_map_crypted_keys.empty();
 }
 
 bool DescriptorScriptPubKeyMan::HaveCryptedKeys() const
 {
     LOCK(cs_desc_man);
-    return !m_map_crypted_keys.empty();
+    return !m_crypted_mldsa87_root.empty() || !m_map_crypted_keys.empty();
 }
 
 unsigned int DescriptorScriptPubKeyMan::GetKeyPoolSize() const
@@ -1335,8 +1408,7 @@ std::unique_ptr<FlatSigningProvider> DescriptorScriptPubKeyMan::GetSigningProvid
     }
 
     if (HavePrivateKeys() && include_private) {
-        FlatSigningProvider master_provider;
-        master_provider.keys = GetKeys();
+        FlatSigningProvider master_provider = GetMasterProvider();
         m_wallet_descriptor.descriptor->ExpandPrivate(index, master_provider, *out_keys);
 
         // Always include musig_secnonces as this descriptor may have a participant private key
@@ -1586,8 +1658,7 @@ bool DescriptorScriptPubKeyMan::GetDescriptorString(std::string& out, const bool
 {
     LOCK(cs_desc_man);
 
-    FlatSigningProvider provider;
-    provider.keys = GetKeys();
+    FlatSigningProvider provider = GetMasterProvider();
 
     if (priv) {
         // For the private version, always return the master key to avoid
@@ -1612,8 +1683,7 @@ void DescriptorScriptPubKeyMan::UpgradeDescriptorCache()
     }
 
     // Expand the descriptor
-    FlatSigningProvider provider;
-    provider.keys = GetKeys();
+    FlatSigningProvider provider = GetMasterProvider();
     FlatSigningProvider out_keys;
     std::vector<CScript> scripts_temp;
     DescriptorCache temp_cache;
@@ -1650,6 +1720,12 @@ util::Result<void> DescriptorScriptPubKeyMan::UpdateWalletDescriptor(WalletDescr
 void DescriptorScriptPubKeyMan::UpdateWithSigningProvider(WalletBatch& batch, const FlatSigningProvider& signing_provider)
 {
     AssertLockHeld(cs_desc_man);
+    if (const auto id = m_wallet_descriptor.descriptor->MLDSA87Root()) {
+        MLDSA87Seed root;
+        if (signing_provider.GetMLDSA87Seed(*id, root) && !AddMLDSA87Root(batch, root)) {
+            throw std::runtime_error("Could not store ML-DSA-87 descriptor root");
+        }
+    }
     // Add the private keys to the descriptor
     for (const auto& entry : signing_provider.keys) {
         const CKey& key = entry.second;

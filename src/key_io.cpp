@@ -183,6 +183,7 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
                 return tap;
             }
 
+            if (version == 2 && data.size() == uint256::size()) return WitnessV2MLDSA87{uint256{data}};
             if (CScript::IsPayToAnchor(version, data)) {
                 return PayToAnchor();
             }
@@ -315,7 +316,12 @@ std::string EncodeDestination(const CTxDestination& dest)
 
 CTxDestination DecodeDestination(const std::string& str, std::string& error_msg, std::vector<int>* error_locations)
 {
-    return DecodeDestination(str, Params(), error_msg, error_locations);
+    auto dest = DecodeDestination(str, Params(), error_msg, error_locations);
+    if (IsValidDestination(dest) && !std::holds_alternative<WitnessV2MLDSA87>(dest)) {
+        error_msg = "Qbitcoin payments require a native ML-DSA-87 address";
+        return CNoDestination{};
+    }
+    return dest;
 }
 
 CTxDestination DecodeDestination(const std::string& str)
@@ -327,7 +333,7 @@ CTxDestination DecodeDestination(const std::string& str)
 bool IsValidDestinationString(const std::string& str, const CChainParams& params)
 {
     std::string error_msg;
-    return IsValidDestination(DecodeDestination(str, params, error_msg, nullptr));
+    return std::holds_alternative<WitnessV2MLDSA87>(DecodeDestination(str, params, error_msg, nullptr));
 }
 
 bool IsValidDestinationString(const std::string& str)

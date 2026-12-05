@@ -301,6 +301,7 @@ void PSBTInput::FillSignatureData(SignatureData& sigdata) const
         return;
     }
 
+    sigdata.mldsa87_witness = mldsa87_witness;
     sigdata.signatures.insert(partial_sigs.begin(), partial_sigs.end());
     if (!redeem_script.empty()) {
         sigdata.redeem_script = redeem_script;
@@ -354,6 +355,7 @@ void PSBTInput::FillSignatureData(SignatureData& sigdata) const
 void PSBTInput::FromSignatureData(const SignatureData& sigdata)
 {
     if (sigdata.complete) {
+        mldsa87_witness = {};
         partial_sigs.clear();
         hd_keypaths.clear();
         redeem_script.clear();
@@ -368,6 +370,7 @@ void PSBTInput::FromSignatureData(const SignatureData& sigdata)
         return;
     }
 
+    mldsa87_witness = sigdata.mldsa87_witness;
     partial_sigs.insert(sigdata.signatures.begin(), sigdata.signatures.end());
     if (redeem_script.empty() && !sigdata.redeem_script.empty()) {
         redeem_script = sigdata.redeem_script;
@@ -424,6 +427,7 @@ void PSBTInput::Merge(const PSBTInput& input)
         witness_utxo = input.witness_utxo;
     }
 
+    if (mldsa87_witness.empty()) mldsa87_witness = input.mldsa87_witness;
     partial_sigs.insert(input.partial_sigs.begin(), input.partial_sigs.end());
     ripemd160_preimages.insert(input.ripemd160_preimages.begin(), input.ripemd160_preimages.end());
     sha256_preimages.insert(input.sha256_preimages.begin(), input.sha256_preimages.end());
@@ -470,6 +474,7 @@ bool PSBTInput::HasSignatures() const
 {
     return !final_script_sig.empty()
            || !final_script_witness.empty()
+           || !mldsa87_witness.empty()
            || !partial_sigs.empty()
            || !m_tap_key_sig.empty()
            || !m_tap_script_sigs.empty()
@@ -687,7 +692,8 @@ util::Expected<void, PSBTError> SignPSBTInput(const SigningProvider& provider, P
     // If only the parameter is provided, use it and add it to the PSBT if it is other than SIGHASH_DEFAULT
     // for all input types, and not SIGHASH_ALL for non-taproot input types.
     // If neither are provided, use SIGHASH_DEFAULT if it is taproot, and SIGHASH_ALL for everything else.
-    int sighash{options.sighash_type.value_or(utxo.scriptPubKey.IsPayToTaproot() ? SIGHASH_DEFAULT : SIGHASH_ALL)};
+    const bool default_hash_type = utxo.scriptPubKey.IsPayToTaproot() || utxo.scriptPubKey.IsPayToMLDSA87();
+    int sighash{options.sighash_type.value_or(default_hash_type ? SIGHASH_DEFAULT : SIGHASH_ALL)};
 
     // For user safety, the desired sighash must be provided if the PSBT wants something other than the default set in the previous line.
     if (input.sighash_type && input.sighash_type != sighash) {
@@ -696,11 +702,17 @@ util::Expected<void, PSBTError> SignPSBTInput(const SigningProvider& provider, P
     // Set the PSBT sighash field when sighash is not DEFAULT or ALL
     // DEFAULT is allowed for non-taproot inputs since DEFAULT may be passed for them (e.g. the psbt being signed also has taproot inputs)
     // Note that signing already aliases DEFAULT to ALL for non-taproot inputs.
-    if (utxo.scriptPubKey.IsPayToTaproot() ? sighash != SIGHASH_DEFAULT :
+    if (default_hash_type ? sighash != SIGHASH_DEFAULT :
                                             (sighash != SIGHASH_DEFAULT && sighash != SIGHASH_ALL)) {
         input.sighash_type = sighash;
     }
 
+    if (!input.mldsa87_witness.empty()) {
+        const auto sig = input.mldsa87_witness.front();
+        if (sig.empty() || (sig.size() == mldsa87::SIG_SIZE ? SIGHASH_DEFAULT : sig.back()) != sighash) {
+            return util::Unexpected{PSBTError::SIGHASH_MISMATCH};
+        }
+    }
     // Check all existing signatures use the sighash type
     if (sighash == SIGHASH_DEFAULT) {
         if (!input.m_tap_key_sig.empty() && input.m_tap_key_sig.size() != 64) {

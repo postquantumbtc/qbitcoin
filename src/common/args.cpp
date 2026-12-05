@@ -5,6 +5,7 @@
 
 #include <common/args.h>
 
+#include <bitcoin-build-config.h>
 #include <chainparamsbase.h>
 #include <common/settings.h>
 #include <sync.h>
@@ -33,7 +34,7 @@
 #include <utility>
 #include <variant>
 
-const char * const BITCOIN_CONF_FILENAME = "bitcoin.conf";
+const char * const BITCOIN_CONF_FILENAME = "qbitcoin.conf";
 const char * const BITCOIN_SETTINGS_FILENAME = "settings.json";
 
 ArgsManager gArgs;
@@ -158,6 +159,7 @@ std::list<SectionInfo> ArgsManager::GetUnrecognizedSections() const
         ChainTypeToString(ChainType::SIGNET),
         ChainTypeToString(ChainType::TESTNET),
         ChainTypeToString(ChainType::TESTNET4),
+        "testnet4", // Legacy spelling of the Chernobyl config section.
         ChainTypeToString(ChainType::MAIN),
     };
 
@@ -170,7 +172,7 @@ std::list<SectionInfo> ArgsManager::GetUnrecognizedSections() const
 void ArgsManager::SelectConfigNetwork(const std::string& network)
 {
     LOCK(cs_args);
-    m_network = network;
+    m_network = network == "testnet4" ? "chernobyl" : network;
 }
 
 bool ArgsManager::ParseParameters(int argc, const char* const argv[], std::string& error)
@@ -189,7 +191,7 @@ bool ArgsManager::ParseParameters(int argc, const char* const argv[], std::strin
         if (key.starts_with("-psn_")) continue;
 #endif
 
-        if (key == "-") break; //bitcoin-tx using stdin
+        if (key == "-") break; //qbit-tx using stdin
         std::optional<std::string> val;
         size_t is_index = key.find('=');
         if (is_index != std::string::npos) {
@@ -843,18 +845,18 @@ bool HasTestOption(const ArgsManager& args, const std::string& test_option)
 fs::path GetDefaultDataDir()
 {
     // Windows:
-    //   old: C:\Users\Username\AppData\Roaming\Bitcoin
-    //   new: C:\Users\Username\AppData\Local\Bitcoin
-    // macOS: ~/Library/Application Support/Bitcoin
-    // Unix-like: ~/.bitcoin
+    //   old: C:\Users\Username\AppData\Roaming\Qbitcoin
+    //   new: C:\Users\Username\AppData\Local\Qbitcoin
+    // macOS: ~/Library/Application Support/Qbitcoin
+    // Unix-like: ~/.qbitcoin
 #ifdef WIN32
     // Windows
     // Check for existence of datadir in old location and keep it there
-    fs::path legacy_path = GetSpecialFolderPath(CSIDL_APPDATA) / "Bitcoin";
+    fs::path legacy_path = GetSpecialFolderPath(CSIDL_APPDATA) / "Qbitcoin";
     if (fs::exists(legacy_path)) return legacy_path;
 
     // Otherwise, fresh installs can start in the new, "proper" location
-    return GetSpecialFolderPath(CSIDL_LOCAL_APPDATA) / "Bitcoin";
+    return GetSpecialFolderPath(CSIDL_LOCAL_APPDATA) / "Qbitcoin";
 #else
     fs::path pathRet;
     char* pszHome = getenv("HOME");
@@ -864,10 +866,10 @@ fs::path GetDefaultDataDir()
         pathRet = fs::path(pszHome);
 #ifdef __APPLE__
     // macOS
-    return pathRet / "Library/Application Support/Bitcoin";
+    return pathRet / "Library/Application Support/Qbitcoin";
 #else
     // Unix-like
-    return pathRet / ".bitcoin";
+    return pathRet / ".qbitcoin";
 #endif
 #endif
 }
@@ -921,6 +923,9 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
     const bool fTestNet = get_net("-testnet");
     const bool fTestNet4 = get_net("-testnet4");
     const auto chain_arg = GetArg("-chain");
+    if (!BUILD_TESTS && (fRegTest || fSigNet || fTestNet || chain_arg == "regtest" || chain_arg == "signet" || chain_arg == "test")) {
+        throw std::runtime_error("Supported Qbitcoin networks are main and chernobyl.");
+    }
 
     if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 > 1) {
         throw std::runtime_error("Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.");

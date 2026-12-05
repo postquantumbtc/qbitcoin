@@ -57,6 +57,8 @@ const std::string TX{"tx"};
 const std::string WTX_VARIANT{"wtxvariant"};
 const std::string VERSION{"version"};
 const std::string WALLETDESCRIPTOR{"walletdescriptor"};
+const std::string MLDSA87ROOT{"mldsa87root"};
+const std::string MLDSA87CACHE{"mldsa87cache"};
 const std::string WALLETDESCRIPTORCACHE{"walletdescriptorcache"};
 const std::string WALLETDESCRIPTORLHCACHE{"walletdescriptorlhcache"};
 const std::string WALLETDESCRIPTORCKEY{"walletdescriptorckey"};
@@ -226,6 +228,11 @@ bool WalletBatch::EraseActiveScriptPubKeyMan(uint8_t type, bool internal)
     return EraseIC(make_pair(key, type));
 }
 
+bool WalletBatch::WriteMLDSA87Root(const uint256& desc_id, bool encrypted, const MLDSA87Seed& data)
+{
+    return WriteIC(std::make_pair(DBKeys::MLDSA87ROOT, desc_id), std::make_pair(encrypted, data));
+}
+
 bool WalletBatch::WriteDescriptorKey(const uint256& desc_id, const CPubKey& pubkey, const CPrivKey& privkey)
 {
     // hash pubkey/privkey to accelerate wallet load
@@ -278,6 +285,9 @@ bool WalletBatch::WriteDescriptorLastHardenedCache(const CExtPubKey& xpub, const
 
 bool WalletBatch::WriteDescriptorCacheItems(const uint256& desc_id, const DescriptorCache& cache)
 {
+    for (const auto& [index, commitment] : cache.mldsa87_commitments) {
+        if (!WriteIC(std::make_pair(DBKeys::MLDSA87CACHE, std::make_pair(desc_id, index)), commitment)) return false;
+    }
     for (const auto& parent_xpub_pair : cache.GetCachedParentExtPubKeys()) {
         if (!WriteDescriptorParentCache(parent_xpub_pair.second, desc_id, parent_xpub_pair.first)) {
             return false;
@@ -829,6 +839,18 @@ static DBErrors LoadDescriptorWalletRecords(CWallet* pwallet, DatabaseBatch& bat
         });
         result = std::max(result, key_cache_res.m_result);
 
+        prefix = PrefixStream(DBKeys::MLDSA87CACHE, id);
+        const auto pq_cache = LoadRecords(pwallet, batch, DBKeys::MLDSA87CACHE, prefix,
+            [&cache](CWallet*, DataStream& key, DataStream& value, std::string&) {
+                uint256 desc_id, commitment;
+                uint32_t index;
+                key >> desc_id >> index;
+                value >> commitment;
+                cache.mldsa87_commitments.emplace(index, commitment);
+                return DBErrors::LOAD_OK;
+            });
+        result = std::max(result, pq_cache.m_result);
+
         // Get last hardened cache for this descriptor
         prefix = PrefixStream(DBKeys::WALLETDESCRIPTORLHCACHE, id);
         LoadResult lh_cache_res = LoadRecords(pwallet, batch, DBKeys::WALLETDESCRIPTORLHCACHE, prefix,
@@ -921,7 +943,13 @@ static DBErrors LoadDescriptorWalletRecords(CWallet* pwallet, DatabaseBatch& bat
         num_ckeys = ckey_res.m_records;
 
         try {
-            pwallet->LoadDescriptorScriptPubKeyMan(id, *desc, keys, ckeys);
+            std::pair<bool, MLDSA87Seed> root;
+            const auto root_key = std::make_pair(DBKeys::MLDSA87ROOT, id);
+            if (batch.Exists(root_key) && (!batch.Read(root_key, root) || root.second.empty())) {
+                strErr = "Invalid ML-DSA-87 wallet root record";
+                return DBErrors::CORRUPT;
+            }
+            pwallet->LoadDescriptorScriptPubKeyMan(id, *desc, keys, ckeys, root);
         } catch (std::runtime_error& e) {
             strErr = e.what();
             return DBErrors::CORRUPT;

@@ -6,6 +6,7 @@
 #define BITCOIN_PSBT_H
 
 #include <common/types.h>
+#include <crypto/mldsa87.h>
 #include <musig.h>
 #include <node/transaction.h>
 #include <policy/feerate.h>
@@ -72,6 +73,9 @@ inline constexpr uint8_t PSBT_IN_MUSIG2_PARTICIPANT_PUBKEYS = 0x1a;
 inline constexpr uint8_t PSBT_IN_MUSIG2_PUB_NONCE = 0x1b;
 inline constexpr uint8_t PSBT_IN_MUSIG2_PARTIAL_SIG = 0x1c;
 inline constexpr uint8_t PSBT_IN_PROPRIETARY = 0xFC;
+
+// BIP174 proprietary input key: "qbitcoin", subtype 1, empty key data.
+inline const std::vector<unsigned char> PSBT_IN_MLDSA87_WITNESS{0xfc, 8, 'q', 'b', 'i', 't', 'c', 'o', 'i', 'n', 1};
 
 // Output types
 inline constexpr uint8_t PSBT_OUT_REDEEMSCRIPT = 0x00;
@@ -290,6 +294,7 @@ public:
     CScript witness_script;
     CScript final_script_sig;
     CScriptWitness final_script_witness;
+    CScriptWitness mldsa87_witness;
     std::map<CPubKey, KeyOriginInfo> hd_keypaths;
     std::map<CKeyID, SigPair> partial_sigs;
     std::map<uint160, std::vector<unsigned char>> ripemd160_preimages;
@@ -418,6 +423,11 @@ public:
             for (const auto& [hash, preimage] : hash256_preimages) {
                 SerializeToVector(s, CompactSizeWriter(PSBT_IN_HASH256), std::span{hash});
                 s << preimage;
+            }
+
+            if (!mldsa87_witness.empty()) {
+                s << PSBT_IN_MLDSA87_WITNESS;
+                SerializeToVector(s, mldsa87_witness);
             }
 
             // Write taproot key sig
@@ -899,6 +909,14 @@ public:
                 }
                 case PSBT_IN_PROPRIETARY:
                 {
+                    if (key == PSBT_IN_MLDSA87_WITNESS) {
+                        UnserializeFromVector(s, mldsa87_witness);
+                        if (mldsa87_witness.size() != 2 || mldsa87_witness.back().size() != mldsa87::PUBKEY_SIZE ||
+                            (mldsa87_witness.front().size() != mldsa87::SIG_SIZE && mldsa87_witness.front().size() != mldsa87::SIG_SIZE + 1)) {
+                            throw std::ios_base::failure("Invalid ML-DSA-87 PSBT signature");
+                        }
+                        break;
+                    }
                     PSBTProprietary this_prop;
                     skey >> this_prop.identifier;
                     this_prop.subtype = ReadCompactSize(skey);
