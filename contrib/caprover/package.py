@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Package the current Core sources for CapRover without including local node data."""
+"""Archive the build inputs from a single Core commit for CapRover."""
 
+import argparse
 import os
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 
@@ -19,16 +19,23 @@ DEPLOY = ("captain-definition", "Dockerfile", ".dockerignore", "contrib/caprover
 
 
 def main():
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *SOURCES], cwd=ROOT)
-    names = set(os.fsdecode(tracked).rstrip("\0").split("\0")) | set(DEPLOY)
-    target = ROOT / "build" / "qbitcoin-caprover.tar"
-    target.parent.mkdir(exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--commit", default="HEAD", help="Git revision to deploy (default: HEAD)")
+    parser.add_argument("--output", type=Path, help="Output tar path")
+    args = parser.parse_args()
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", args.commit + "^{commit}"],
+        cwd=ROOT, text=True,
+    ).strip()
+    target = args.output or ROOT / "build" / f"qbitcoin-{commit}.tar"
+    target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as work:
-        temp = Path(work) / target.name
-        with tarfile.open(temp, "w") as archive:
-            for name in sorted(names):
-                archive.add(ROOT / name, arcname=name, recursive=False)
-        os.replace(temp, target)
+        temporary = Path(work) / "source.tar"
+        subprocess.run(
+            ["git", "archive", "--format=tar", "--output", str(temporary.resolve()), commit, "--", *SOURCES, *DEPLOY],
+            cwd=ROOT, check=True,
+        )
+        os.replace(temporary, target)
     print(target)
 
 

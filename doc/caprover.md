@@ -40,18 +40,24 @@ Use `--network chernobyl`, `-chain=chernobyl` and loopback port `49338` for Cher
 
 For the **first standalone mainnet node**, set `QBIT_BOOTSTRAP_MINING=1` if RPC miners will connect before any P2P peers. This allows Core to issue work without peers. The initial-sync exception applies only while genesis is the highest known header and block. Return the setting to `0` once a P2P peer is available. Chernobyl already serves templates without peers. Block validation and proof of work apply in both cases.
 
-## Deploy the source
+## Deploy Core from a commit
 
-From the Core checkout, the packaging command writes a plain source tar suitable for the CapRover CLI. It includes the tracked build inputs as they are in the working tree, the Dockerfile, entrypoint and Captain Definition. Local chainstate, wallet files in the node data directory, RPC cookies and the Git database stay on the operator's machine. [Captain Definition schema](https://caprover.com/docs/deployments/captain-definition)
+Use the full SHA of the reviewed Core commit. The packager reads its Git tree, including the Dockerfile and node entrypoint. The resulting image carries the same SHA in its OCI revision label. Build it once on the CapRover manager and deploy that image to both chains.
 
 ```sh
-python3 contrib/caprover/package.py
-caprover deploy -n "$CAPROVER_NAME" -a qbit-core-main -t build/qbitcoin-caprover.tar
-# For the second app, deploy exactly the same archive.
-caprover deploy -n "$CAPROVER_NAME" -a qbit-core-chernobyl -t build/qbitcoin-caprover.tar
+commit=$(git rev-parse origin/main)
+archive=$(python3 contrib/caprover/package.py --commit "$commit")
+docker build --build-arg "QBIT_REVISION=$commit" -t "qbit-core:git-$commit" - < "$archive"
+python3 contrib/caprover/services.py publish --commit "$commit" qbit-core-chernobyl < "$CAPROVER_ACCESS_JSON"
 ```
 
-`CAPROVER_NAME` is the CLI profile for your server. The root `captain-definition` also supports deployment directly from a Git revision containing the build files. The multi-stage build produces native Linux binaries for the build host. The health check authenticates by cookie and verifies block zero against the selected chain.
+Wait for Chernobyl to pass its health check. Confirm its previous tip remains in the chain, its wallet volume is mounted, and its peer bridge accepts connections. Then deploy the same image to mainnet.
+
+```sh
+python3 contrib/caprover/services.py publish --commit "$commit" qbit-core-main < "$CAPROVER_ACCESS_JSON"
+```
+
+The helper compares the image revision to the requested SHA before submitting it. The downloaded Core CLI packages are distributed independently on [GitHub Releases](https://github.com/postquantumbtc/qbitcoin/releases).
 
 On the CapRover storage host, find the running task and verify its RPC identity. Substitute the intended app name in the Docker service label.
 
@@ -64,24 +70,23 @@ docker exec "$cid" qbitcoin-node cli getconnectioncount
 
 For a restore or rollback, keep the same chain, volume and app settings. Back up the volume with Core cleanly stopped or use a consistent storage snapshot. Back up any loaded wallet through Core's `backupwallet` as well. Check genesis and the expected tip after replacement.
 
-## Release all six services
+## Deploy the web services
 
-Build the wallet bundle from its lockfile (`bun install --frozen-lockfile`, then `npm run build`). On the CapRover manager, build a tagged image for each product from its source context. The example assumes the five product repositories are siblings and that the shell is in the Core checkout. Choose a new release tag for each build.
+Each service uses the commit from its own repository. The following example runs on the CapRover manager from a workspace containing the five sibling repositories. Set `service` to `web`, `swap`, `explorer` or `wallet`.
 
 ```sh
-docker build -t "qbit-core:${RELEASE:?set a release tag}" .
-docker build -t "qbit-web:$RELEASE" ../web
-docker build -t "qbit-swap:$RELEASE" ../swap
-docker build -t "qbit-explorer:$RELEASE" ../explorer
-docker build -t "qbit-wallet:$RELEASE" ../wallet
-python3 contrib/caprover/services.py configure < "$CAPROVER_ACCESS_JSON"
-python3 contrib/caprover/services.py publish --release "$RELEASE" < "$CAPROVER_ACCESS_JSON"
-python3 contrib/caprover/services.py enable-https < "$CAPROVER_ACCESS_JSON"
+service=wallet
+commit=$(git -C "$service" rev-parse origin/main)
+context=$(mktemp -d)
+git -C "$service" archive "$commit" | tar -xf - -C "$context"
+if [ "$service" = wallet ]; then
+  (cd "$context" && bun install --frozen-lockfile && bun run build)
+fi
+docker build --label "org.opencontainers.image.revision=$commit" -t "qbit-$service:git-$commit" "$context"
+python3 qbitcoin/contrib/caprover/services.py publish --commit "$commit" "qbit-$service" < "$CAPROVER_ACCESS_JSON"
 ```
 
-The manager uses its loopback CapRover API with the token from the supplied JSON file. The helper checks project ownership, creates missing apps, attaches the four domains, configures the trusted peer ingress header, and publishes the local images. Each service has its own Captain Definition for source-based deployments. The HTTPS command enables a Let’s Encrypt certificate for each registered custom hostname and skips hostnames that already have HTTPS enabled. CapRover serves these certificates on port 443 and forwards requests to the web containers on their private HTTP ports. A Cloudflare 526 response indicates that the edge could not validate the origin certificate. Check the certificate served for that specific hostname. [Cloudflare error 526](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-526/)
-
-The Explorer serves `/api/v1` for mainnet and `/chernobyl/api/v1` for Chernobyl. The wallet frontend sends a public commitment when the user selects **Create watch-only wallet**. Confirm the address and balance on Chernobyl with a disposable client key before accepting funds. After switching DNS to proxied mode, test `qpeer` with a separate node, verify `getpeerinfo` and check that the raw host ports are closed.
+Verify `GET /healthz` on the wallet and web service and `GET /api/v1/network` on the explorer. On Wallet, select **Create wallet** and save the recovery words to reveal the address. The testnet view shows the Chernobyl address for the same words. Check that the external peer bridge still connects to both networks.
 
 ## Mine on the operator's PC
 

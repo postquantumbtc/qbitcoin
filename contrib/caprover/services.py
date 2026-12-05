@@ -120,18 +120,24 @@ def configure(token):
         print(name, "configured", flush=True)
 
 
-def publish(token, release, names):
+def publish(token, image_tag, names, commit=None):
     project = project_id(token)
     for name in names:
         app = check_owner(name, project)
         if not app:
             raise SystemExit("Register "+name+" first.")
         role, _, domain = APPS[name]
-        image = "qbit-"+role+":"+release
-        docker("image", "inspect", image, "--format", "{{.Id}}")
+        image = "qbit-"+role+":"+image_tag
+        if commit:
+            revision = docker("image", "inspect", image, "--format",
+                              '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+            if revision != commit:
+                raise SystemExit(f"{image} has a different source revision.")
+        else:
+            docker("image", "inspect", image, "--format", "{{.Id}}")
         definition = {"schemaVersion": 2, "dockerfileLines": ["FROM "+image, 'LABEL org.qbitcoin.project="qbit"']}
         api(token, "user/apps/appData/"+name+"/", {"captainDefinitionContent": json.dumps(definition)})
-        print(name, "release submitted", flush=True)
+        print(name, "deployment submitted", flush=True)
         if domain:
             owners = {d["publicDomain"]: n for n, a in state()["appDefinitions"].items() for d in a.get("customDomain", [])}
             if domain in owners and owners[domain] != name:
@@ -159,7 +165,9 @@ def enable_https(token, names):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("configure", "publish", "enable-https"))
-    parser.add_argument("--release")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--commit", help="Full source commit of the built image")
+    source.add_argument("--release", help="Existing image tag for a web service")
     parser.add_argument("apps", nargs="*", choices=None)
     opts = parser.parse_intermixed_args()
     token = json.load(sys.stdin)["token"]
@@ -167,10 +175,20 @@ if __name__ == "__main__":
         configure(token)
     elif opts.action == "enable-https":
         public_apps = [name for name, (_, _, domain) in APPS.items() if domain]
-        if opts.release or any(name not in public_apps for name in opts.apps):
+        if opts.release or opts.commit or any(name not in public_apps for name in opts.apps):
             parser.error("Use enable-https with registered public qbit app names.")
         enable_https(token, opts.apps or public_apps)
-    elif not opts.release or not re.fullmatch("[a-z0-9.-]+", opts.release) or any(n not in APPS for n in opts.apps):
-        parser.error("Set a valid release tag and qbit app names.")
     else:
-        publish(token, opts.release, opts.apps or list(APPS))
+        apps = opts.apps or list(APPS)
+        if any(name not in APPS for name in apps):
+            parser.error("Choose a registered QBIT service.")
+        if opts.commit:
+            if not re.fullmatch("[0-9a-f]{40}", opts.commit):
+                parser.error("Supply a full 40-character Git commit.")
+            publish(token, "git-"+opts.commit, apps, commit=opts.commit)
+        elif any(APPS[name][0] == "core" for name in apps):
+            parser.error("Core deployments require --commit.")
+        elif opts.release and re.fullmatch("[a-z0-9.-]+", opts.release):
+            publish(token, opts.release, apps)
+        else:
+            parser.error("Supply the source commit or the service image tag.")

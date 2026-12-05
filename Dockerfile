@@ -13,6 +13,9 @@ RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && strip /build/bin/qbitd /build/bin/qbit-cli
 
 FROM debian:trixie-slim
+# git archive substitutes the commit when packaging a production build.
+ARG QBIT_REVISION=$Format:%H$
+LABEL org.opencontainers.image.revision="${QBIT_REVISION}"
 RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 qbitcoin \
