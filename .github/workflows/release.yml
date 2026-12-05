@@ -64,11 +64,43 @@ jobs:
           esac
       - name: Build the node, CLI and utilities
         run: cmake --build build --config Release --parallel 3 --target qbitd qbit-cli qbit-core qbit-tx qbit-util qbit-wallet
+      - name: Embed the Windows application manifests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $mt = (Get-ChildItem "$sdk\*\x64\mt.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          if (!$mt -or $env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid Windows SDK or version.' }
+          $programs = @{'qbitd'='bitcoind'; 'qbit-cli'='bitcoin-cli'; 'qbit-core'='bitcoin'; 'qbit-util'='bitcoin-util'; 'qbit-tx'='bitcoin-tx'; 'qbit-wallet'='bitcoin-wallet'}
+          foreach ($program in $programs.Keys) {
+            $binary = @(Get-ChildItem build/bin -Recurse -Filter "$program.exe")
+            if ($binary.Count -ne 1) { throw "Expected one $program executable." }
+            $source = Join-Path 'build/src' ($programs[$program] + '.manifest')
+            [xml]$document = Get-Content -LiteralPath $source -Raw
+            $identity = $document.SelectSingleNode("/*[local-name()='assembly']/*[local-name()='assemblyIdentity']")
+            $identity.SetAttribute('name', "org.postquantumbtc.$program")
+            $identity.SetAttribute('version', $env:TAG.Substring(1) + '.0')
+            $manifest = Join-Path $env:RUNNER_TEMP "$program.manifest"
+            $document.Save($manifest)
+            & $mt -nologo -manifest $manifest -validate_manifest
+            if ($LASTEXITCODE) { throw "Invalid manifest for $program." }
+            & $mt -nologo -manifest $manifest "-outputresource:$($binary[0].FullName);#1"
+            if ($LASTEXITCODE) { throw "Could not embed the manifest for $program." }
+          }
       - name: Check native binaries and package
         env:
           PLATFORM: ${{ matrix.platform }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: python contrib/release/package.py --build build --output out --platform "$PLATFORM" --tag "$TAG"
+      - name: Report Windows loader diagnostics
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='SideBySide'; StartTime=(Get-Date).AddMinutes(-20)} -ErrorAction SilentlyContinue |
+            Select-Object -First 8 -ExpandProperty Message | Write-Host
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: assets-${{ matrix.platform }}
