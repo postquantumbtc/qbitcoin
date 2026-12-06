@@ -47,6 +47,7 @@ static void SetupBitcoinUtilArgs(ArgsManager &argsman)
 
     argsman.AddCommand("grind", "Perform proof of work on hex header string");
     argsman.AddCommand("grindblock", "Read a getblocktemplate JSON object from stdin and mine a block for the supplied payout script");
+    argsman.AddCommand("sealblock", "Attach a producer signature to a solved block read from stdin");
     argsman.AddCommand("getchainparams", "Get hardcoded parameters for the selected chain");
 
     SetupChainParamsBaseOptions(argsman);
@@ -90,7 +91,8 @@ static int AppInitUtil(ArgsManager& args, int argc, char* argv[])
 
     // Check for chain settings (Params() calls are only valid after this clause)
     try {
-        SelectParams(args.GetChainType());
+        const auto chain = args.GetChainType();
+        if (const auto command = args.GetCommand(); command && command->command == "getchainparams") SelectParams(chain);
     } catch (const std::exception& e) {
         tfm::format(std::cerr, "Error: %s\n", e.what());
         return EXIT_FAILURE;
@@ -169,7 +171,12 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
 
 static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
 {
+    bool permissioned_pow{false};
     for (const auto& rule : tmpl["rules"].get_array().getValues()) {
+        if (rule.get_str() == "!permissionedpow") {
+            permissioned_pow = true;
+            continue;
+        }
         if (rule.get_str().starts_with("!") && rule.get_str() != "!segwit") {
             throw std::runtime_error("Unsupported mandatory template rule: " + rule.get_str());
         }
@@ -205,6 +212,9 @@ static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
     GetRandBytes(extra_nonce);
     input.scriptSig << extra_nonce;
     if (input.scriptSig.size() > 100) throw std::runtime_error("Coinbase script exceeds the consensus limit");
+    if (tmpl.exists("reserve_script") && tmpl["reserve_script"].get_str() != HexStr(payout)) {
+        throw std::runtime_error("The first mainnet block must pay the project reserve");
+    }
     coinbase.vout.emplace_back(reward, payout);
 
     block.vtx.emplace_back(); // Reserve the coinbase position for the witness merkle tree.
@@ -218,10 +228,21 @@ static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
         coinbase.vout.emplace_back(0, CScript(script.begin(), script.end()));
         input.scriptWitness = CScriptWitness{{std::vector<unsigned char>(32, 0)}};
     }
+    if (permissioned_pow) {
+        const auto pub = ParseHex(tmpl["producer_public_key"].get_str());
+        if (pub.size() != mldsa87::PUBKEY_SIZE || !tmpl.exists("default_witness_commitment")) {
+            throw std::runtime_error("A producer key and witness commitment are required");
+        }
+        coinbase.vout.emplace_back(0, permissioned::MinerScript(mldsa87::Commitment(pub)));
+        if (tmpl.exists("registry_update")) {
+            coinbase.vout.emplace_back(0, permissioned::UpdateScript(ParseHex(tmpl["registry_update"].get_str())));
+        }
+        input.scriptWitness = CScriptWitness{{std::vector<unsigned char>(32), pub, std::vector<unsigned char>(mldsa87::SIG_SIZE)}};
+    }
     block.vtx.front() = MakeTransactionRef(std::move(coinbase));
     if (tmpl.exists("default_witness_commitment")) {
         const uint256 expected{(HashWriter{} << BlockWitnessMerkleRoot(block) << uint256::ZERO).GetHash()};
-        const CScript& script{block.vtx.front()->vout.back().scriptPubKey};
+        const CScript& script{block.vtx.front()->vout[1].scriptPubKey};
         if (GetWitnessCommitmentIndex(block) != 1 || !std::equal(expected.begin(), expected.end(), script.begin() + 6)) {
             throw std::runtime_error("Template transactions do not match the witness commitment");
         }
@@ -247,6 +268,34 @@ static int GrindBlock(const std::vector<std::string>& args, std::string& strPrin
     DataStream data;
     data << TX_WITH_WITNESS(block);
     strPrint = HexStr(data);
+    return EXIT_SUCCESS;
+}
+
+static int SealBlock(const std::vector<std::string>& args, std::string& output)
+{
+    if (!args.empty()) throw std::runtime_error("sealblock takes a JSON object on stdin");
+    const std::string input{std::istreambuf_iterator<char>{std::cin}, {}};
+    UniValue request;
+    CBlock block;
+    if (!request.read(input) || !DecodeHexBlk(block, request["block"].get_str()) ||
+        block.vtx.empty() || !block.vtx[0]->IsCoinBase()) throw std::runtime_error("Invalid solved block");
+    CMutableTransaction cb{*block.vtx[0]};
+    const auto& witness = cb.vin[0].scriptWitness;
+    if (witness.size() != 3) throw std::runtime_error("Missing producer witness");
+    const auto sig = ParseHex(request["signature"].get_str());
+    const auto genesis = uint256::FromHex(request["genesis"].get_str());
+    if (!genesis) throw std::runtime_error("Invalid genesis hash");
+    cb.vin[0].scriptWitness = CScriptWitness{{{witness[0].begin(), witness[0].end()},
+                                            {witness[1].begin(), witness[1].end()}, sig}};
+    block.vtx[0] = MakeTransactionRef(std::move(cb));
+    Consensus::Params check{};
+    check.hashGenesisBlock = *genesis;
+    if (!permissioned::VerifyBlockSignature(block, check, request["height"].getInt<int>())) {
+        throw std::runtime_error("Invalid producer signature for this solved block");
+    }
+    DataStream data;
+    data << TX_WITH_WITNESS(block);
+    output = HexStr(data);
     return EXIT_SUCCESS;
 }
 
@@ -339,6 +388,8 @@ MAIN_FUNCTION
             ret = Grind(cmd->args, strPrint);
         } else if (cmd->command == "grindblock") {
             ret = GrindBlock(cmd->args, strPrint);
+        } else if (cmd->command == "sealblock") {
+            ret = SealBlock(cmd->args, strPrint);
         } else if (cmd->command == "getchainparams") {
             ret = GetChainParams(cmd->args, strPrint);
         } else {

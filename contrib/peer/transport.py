@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 CLOUDFLARE = tuple(ipaddress.ip_network(row) for version in ("v4", "v6")
                    for row in (ROOT / f"cloudflare-{version}.txt").read_text().split())
 DOMAIN = "postquantumbtc.org"
-NETWORKS = {"main": 9333, "chernobyl": 49333}
+NETWORKS = {"main": 9333, "aden": 49333}
 PROTOCOL = "qbit-p2p"
 
 

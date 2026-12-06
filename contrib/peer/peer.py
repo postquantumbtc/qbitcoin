@@ -58,7 +58,7 @@ def main():
     parser.add_argument("--network", choices=NETWORKS, default="main")
     parser.add_argument("--port", type=int, help="Local loopback listener port")
     args = parser.parse_args()
-    port = args.port if args.port is not None else {"main": 19338, "chernobyl": 49338}[args.network]
+    port = args.port if args.port is not None else {"main": 19338, "aden": 49338}[args.network]
     if not 1 <= port <= 65535:
         parser.error("Port must be between 1 and 65535.")
     try:

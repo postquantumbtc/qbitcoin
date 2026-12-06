@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 
-GENESIS = "00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d"
+GENESIS = "000000001ef6dd17b33c25c1cf163313ecdce3cc82e9ec2f6df9f6505eebf5cd"
 PROGRAM = "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
 ADDRESS = "qbc1zj8wr38865q28pdlkdmhytf9wjqndz4yp0365ml3z9x9nlgjpllxsf76jqg"
 TARGET = "7fffff" + "00" * 29

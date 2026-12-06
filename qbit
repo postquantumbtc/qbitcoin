@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 The Qbitcoin developers
 # Distributed under the MIT software license, see the accompanying file COPYING.
-"""Manage Qbitcoin mainnet and Chernobyl nodes and mine on this computer."""
+"""Manage Qbitcoin mainnet and Aden nodes and mine on this computer."""
 
 import argparse
 import json
@@ -19,6 +19,8 @@ from typing import NamedTuple
 
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "contrib" / "permissioned"))
+import producer
 BIN = ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"
 EXE = ".exe" if os.name == "nt" else ""
 
@@ -31,8 +33,8 @@ class Network(NamedTuple):
 
 
 NETWORKS = {
-    "main": Network("00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d", "qbc", 9332, ""),
-    "chernobyl": Network("000000003df68208bf350ff2c6ac634afc908138b28a1b730f8193a2e4f5bc50", "chernobyl", 49332, "testnet4"),
+    "main": Network("000000001ef6dd17b33c25c1cf163313ecdce3cc82e9ec2f6df9f6505eebf5cd", "qbc", 9332, ""),
+    "aden": Network("00000000ce19ddec44138d2b45c79c4c31a803ebda67dcc15cfaab1691ad0c68", "aden", 49332, "aden"),
 }
 MLDSA87_PUBLIC_KEY_BYTES = 2592
 
@@ -78,6 +80,7 @@ def arguments():
     parser.add_argument("--datadir", type=Path, help="Base Core data directory, before the network subdirectory")
     parser.add_argument("--rpcport", type=int, help="Local RPC port (default: selected network's port)")
     commands = parser.add_subparsers(dest="command", required=True)
+    producer.populate_parser(commands)
     commands.add_parser("start", help="Start or connect to the node")
     status = commands.add_parser("status", help="Show chain status and optionally a wallet balance")
     address = commands.add_parser("address", help="Generate a new receiving address")
@@ -89,6 +92,8 @@ def arguments():
     send.add_argument("amount", type=amount)
     mine = commands.add_parser("mine", help="Solve proof of work on this computer and submit blocks to Core")
     mine.add_argument("address", help="ML-DSA-87 reward address for the selected network")
+    mine.add_argument("--miner-key", type=Path, help="Authorized ML-DSA-87 producer private key in PEM format")
+    mine.add_argument("--miner-pass-fd", type=int, help="Read the producer key passphrase from an inherited descriptor")
     mine.add_argument("--blocks", type=int, default=1, help="Stop after this many accepted blocks (default: 1)")
     mine.add_argument("--rpc-command", help="RPC command prefix, e.g. ssh -T HOST docker exec -i CONTAINER qbitcoin-node cli")
     tx = commands.add_parser("transaction", help="Find a transaction and show its confirmations")
@@ -208,13 +213,29 @@ def mine(args, network, bin_dir, common):
         raise RuntimeError(f"Supply a {network.hrp}1z… ML-DSA-87 reward address for {args.network}.")
 
     accepted = set()
+    private = getattr(args, "miner_key", None)
+    signer = producer.LocalSigner(private, getattr(args, "miner_pass_fd", None)) if private else None
     while len(accepted) < args.blocks:
-        work = rpc("getblocktemplate", '{"rules":["segwit"]}')
+        work = rpc("getblocktemplate", producer.GBT)
         template = json.loads(work)
+        if "!permissionedpow" in template["rules"]:
+            if not signer or sha256(signer.public).hexdigest() not in template["authorized_miners"]:
+                raise RuntimeError("Supply an authorized producer private key with --miner-key")
+            template["producer_public_key"] = signer.public.hex()
+            pending = args.datadir / network.subdir / "qbit-miner-update"
+            if pending.is_file():
+                update = pending.read_bytes()
+                seq = template["registry_sequence"] + 1
+                if update[4:44] == seq.to_bytes(8,"little") + bytes.fromhex(template["registry_revision"]):
+                    template["registry_update"] = update.hex()
+            work = json.dumps(template)
         print(f"Mining {args.network} height {template['height']} on this computer", file=sys.stderr, flush=True)
-        block = grind_block(worker, work, template, "5220" + address["witness_program"], rpc)
+        payout_script = template.get("reserve_script", "5220" + address["witness_program"])
+        block = grind_block(worker, work, template, payout_script, rpc)
         if block is None:
             continue
+        if "!permissionedpow" in template["rules"]:
+            block = producer.block_signature(signer, worker, block, network.genesis, template["height"])
         header = bytes.fromhex(block[:160])
         block_hash = sha256(sha256(header).digest()).digest()[::-1].hex()
         outcome = rpc("submitblock", block)
@@ -271,6 +292,8 @@ def run(args, bin_dir=BIN):
     def rpc_json(*params, **options):
         return json.loads(rpc(*params, **options), parse_float=Decimal)
 
+    if args.command == "authority":
+        return producer.authority(args, network, rpc)
     if args.command == "start":
         args.datadir.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
@@ -368,5 +391,5 @@ if __name__ == "__main__":
         sys.exit(130)
     except FileNotFoundError as error:
         sys.exit(f"Could not find {error.filename}. Extract the complete Core release or follow the source build instructions.")
-    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+    except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

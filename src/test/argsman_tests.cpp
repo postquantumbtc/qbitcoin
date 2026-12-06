@@ -744,24 +744,24 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
     BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "main");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_testnet4, error));
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_regtest, error));
     BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "regtest");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_test_no_reg, error));
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_both, error));
     BOOST_CHECK_THROW(test_args.GetChainTypeString(), std::runtime_error);
 
     BOOST_CHECK(test_args.ParseParameters(0, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_regtest, error));
     test_args.ReadConfigString(testnetconf);
@@ -769,7 +769,7 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_test_no_reg, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_both, error));
     test_args.ReadConfigString(testnetconf);
@@ -781,11 +781,11 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
 
     BOOST_CHECK(test_args.ParseParameters(0, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_testnet4, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_regtest, error));
     test_args.ReadConfigString(testnetconf);
@@ -793,24 +793,24 @@ BOOST_AUTO_TEST_CASE(util_GetChainTypeString)
 
     BOOST_CHECK(test_args.ParseParameters(2, argv_test_no_reg, error));
     test_args.ReadConfigString(testnetconf);
-    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "chernobyl");
+    BOOST_CHECK_EQUAL(test_args.GetChainTypeString(), "aden");
 
     BOOST_CHECK(test_args.ParseParameters(3, argv_both, error));
     test_args.ReadConfigString(testnetconf);
     BOOST_CHECK_THROW(test_args.GetChainTypeString(), std::runtime_error);
 }
 
-BOOST_AUTO_TEST_CASE(chernobyl_config)
+BOOST_AUTO_TEST_CASE(aden_config)
 {
     TestArgsManager args;
     args.SetupArgs({{"-chain", ArgsManager::ALLOW_ANY}, {"-peer", ArgsManager::ALLOW_ANY}});
-    for (const char* selector : {"-chain=chernobyl", "-chain=testnet4"}) {
+    for (const char* selector : {"-chain=aden", "-chain=testnet4"}) {
         const char* argv[] = {"cmd", selector};
         std::string error;
         BOOST_REQUIRE(args.ParseParameters(2, argv, error));
-        BOOST_CHECK_EQUAL(args.GetChainTypeString(), "chernobyl");
+        BOOST_CHECK_EQUAL(args.GetChainTypeString(), "aden");
         args.SelectConfigNetwork(args.GetChainTypeString());
-        args.ReadConfigString("testnet4.peer=a\n[testnet4]\npeer=b\n[chernobyl]\npeer=c\n");
+        args.ReadConfigString("testnet4.peer=a\n[testnet4]\npeer=b\n[aden]\npeer=c\n");
         BOOST_CHECK(args.GetUnrecognizedSections().empty());
         BOOST_CHECK(args.GetArgs("-peer") == std::vector<std::string>({"a", "b", "c"}));
     }

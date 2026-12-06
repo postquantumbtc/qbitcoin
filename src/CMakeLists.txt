@@ -120,6 +120,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   common/system.cpp
   common/url.cpp
   compressor.cpp
+  consensus/permissioned.cpp
   core_io.cpp
   deploymentinfo.cpp
   external_signer.cpp

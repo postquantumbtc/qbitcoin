@@ -728,6 +728,10 @@ static RPCMethod getblocktemplate()
                 {RPCResult::Type::STR, "bits", "compressed target of next block"},
                 {RPCResult::Type::NUM, "height", "The height of the next block"},
                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
+                {RPCResult::Type::STR_HEX, "registry_revision", /*optional=*/true, "SHA-256 of the current miner registry record in byte order"},
+                {RPCResult::Type::NUM, "registry_sequence", /*optional=*/true, "Sequence number of the current miner registry"},
+                {RPCResult::Type::ARR, "authorized_miners", /*optional=*/true, "Active producer public key digests", {{RPCResult::Type::STR_HEX, "", "SHA-256 in byte order"}}},
+                {RPCResult::Type::STR_HEX, "reserve_script", /*optional=*/true, "Mandatory payout script for the first mainnet block"},
                 {RPCResult::Type::STR_HEX, "default_witness_commitment", /*optional=*/true, "a valid witness commitment for the unmodified block template"},
             }},
         },
@@ -882,6 +886,9 @@ static RPCMethod getblocktemplate()
     const Consensus::Params& consensusParams = chainman.GetParams().GetConsensus();
 
     // GBT must be called with 'signet' set in the rules for signet chains
+    if (consensusParams.miner_rules && !setClientRules.contains("permissionedpow")) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate requires the permissionedpow rule");
+    }
     if (consensusParams.signet_blocks && !setClientRules.contains("signet")) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate must be called with the signet rule set (call with {\"rules\": [\"segwit\", \"signet\"]})");
     }
@@ -983,6 +990,18 @@ static RPCMethod getblocktemplate()
     result.pushKV("capabilities", std::move(aCaps));
 
     UniValue aRules(UniValue::VARR);
+    if (consensusParams.miner_rules) {
+        aRules.push_back("!permissionedpow");
+        const auto& registry = permissioned::ParentRegistry(*pindexPrev, *consensusParams.miner_rules);
+        result.pushKV("registry_revision", HexStr(registry->revision));
+        result.pushKV("registry_sequence", registry->sequence);
+        UniValue ids(UniValue::VARR);
+        for (const auto& key : registry->miners) ids.push_back(HexStr(key));
+        result.pushKV("authorized_miners", std::move(ids));
+        if (pindexPrev->nHeight == 0 && consensusParams.miner_rules->allocation) {
+            result.pushKV("reserve_script", HexStr(consensusParams.miner_rules->reserve_script));
+        }
+    }
     // See getblocktemplate changes in BIP 9:
     // ! indicates a more subtle change to the block structure or generation transaction
     // Otherwise clients may assume the rule will not impact usage of the template as-is.

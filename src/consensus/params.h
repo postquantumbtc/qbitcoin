@@ -14,7 +14,10 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <vector>
+
+namespace permissioned { struct Rules; }
 
 namespace Consensus {
 
@@ -138,6 +141,7 @@ struct Params {
      * to the signet challenge. See BIP325.
      */
     bool signet_blocks{false};
+    std::shared_ptr<const permissioned::Rules> miner_rules;
     std::vector<uint8_t> signet_challenge;
 
     int DeploymentHeight(BuriedDeployment dep) const

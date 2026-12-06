@@ -52,6 +52,6 @@ const CBaseChainParams& BaseParams();
 void SelectBaseParams(ChainType chain);
 
 /** List of possible chain / network names  */
-#define LIST_CHAIN_NAMES "main, chernobyl"
+#define LIST_CHAIN_NAMES "main, aden"
 
 #endif // BITCOIN_CHAINPARAMSBASE_H

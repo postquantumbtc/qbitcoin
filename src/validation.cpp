@@ -1825,6 +1825,7 @@ PackageMempoolAcceptResult ProcessNewPackage(Chainstate& active_chainstate, CTxM
 
 CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams)
 {
+    if (consensusParams.miner_rules) return permissioned::Subsidy(nHeight, consensusParams);
     int halvings = nHeight / consensusParams.nSubsidyHalvingInterval;
     // Force block reward to zero when right shift is undefined.
     if (halvings >= 64)
@@ -2365,7 +2366,7 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
  *  can fail if those validity checks fail (among other reasons). */
 bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, CBlockIndex* pindex,
-                               CCoinsViewCache& view, bool fJustCheck)
+                               CCoinsViewCache& view, bool fJustCheck, bool unsigned_template)
 {
     AssertLockHeld(cs_main);
     assert(pindex);
@@ -2414,6 +2415,16 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         return true;
     }
 
+    std::shared_ptr<const permissioned::Registry> registry;
+    if (params.GetConsensus().miner_rules && !(fJustCheck && unsigned_template)) {
+        const auto& consensus = params.GetConsensus();
+        if (!permissioned::VerifyBlockSignature(block, consensus, pindex->nHeight)) {
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "bad-miner-signature");
+        }
+        const auto& parent = permissioned::ParentRegistry(*pindex->pprev, *consensus.miner_rules);
+        auto error = permissioned::CheckTransition(block, consensus, pindex->nHeight, parent, registry);
+        if (!error.empty()) return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, error);
+    }
     const char* script_check_reason;
     if (m_chainman.AssumedValidBlock().IsNull()) {
         script_check_reason = "assumevalid=0 (always verify)";
@@ -2707,6 +2718,14 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     if (!m_blockman.WriteBlockUndo(blockundo, state, *pindex)) {
         return false;
+    }
+    if (registry) {
+        const auto& parent = permissioned::ParentRegistry(*pindex->pprev, *params.GetConsensus().miner_rules);
+        if (registry != parent) {
+            pindex->nStatus |= BLOCK_MINER_UPDATE;
+            m_blockman.m_dirty_blockindex.insert(pindex);
+        }
+        pindex->miner_registry = std::move(registry);
     }
 
     const auto time_5{SteadyClock::now()};
@@ -3956,7 +3975,7 @@ static bool CheckMerkleRoot(const CBlock& block, BlockValidationState& state)
  * Note: If the witness commitment is expected (i.e. `expect_witness_commitment
  * = true`), then the block is required to have at least one transaction and the
  * first transaction needs to have at least one input. */
-static bool CheckWitnessMalleation(const CBlock& block, bool expect_witness_commitment, BlockValidationState& state)
+static bool CheckWitnessMalleation(const CBlock& block, bool expect_witness_commitment, BlockValidationState& state, bool permissioned)
 {
     if (expect_witness_commitment) {
         if (block.m_checked_witness_commitment) return true;
@@ -3966,7 +3985,7 @@ static bool CheckWitnessMalleation(const CBlock& block, bool expect_witness_comm
             assert(!block.vtx.empty() && !block.vtx[0]->vin.empty());
             const auto& witness_stack{block.vtx[0]->vin[0].scriptWitness};
 
-            if (witness_stack.size() != 1 || witness_stack[0].size() != 32) {
+            if (witness_stack.size() != (permissioned ? 3U : 1U) || witness_stack[0].size() != 32) {
                 return state.Invalid(
                     /*result=*/BlockValidationResult::BLOCK_MUTATED,
                     /*reject_reason=*/"bad-witness-nonce-size",
@@ -4113,7 +4132,7 @@ bool HasValidProofOfWork(std::span<const CBlockHeader> headers, const Consensus:
                                [&](const auto& header) { return CheckProofOfWork(header.GetHash(), header.nBits, consensusParams); });
 }
 
-bool IsBlockMutated(const CBlock& block, bool check_witness_root)
+bool IsBlockMutated(const CBlock& block, bool check_witness_root, bool permissioned)
 {
     BlockValidationState state;
     if (!CheckMerkleRoot(block, state)) {
@@ -4136,7 +4155,7 @@ bool IsBlockMutated(const CBlock& block, bool check_witness_root)
         // here as it requires at least 224 bits of work.
     }
 
-    if (!CheckWitnessMalleation(block, check_witness_root, state)) {
+    if (!CheckWitnessMalleation(block, check_witness_root, state, permissioned)) {
         LogDebug(BCLog::VALIDATION, "Block mutated: %s\n", state.ToString());
         return true;
     }
@@ -4215,7 +4234,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
  *  in ConnectBlock().
  *  Note that -reindex-chainstate skips the validation that happens here!
  */
-static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& state, const ChainstateManager& chainman, const CBlockIndex* pindexPrev)
+static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& state, const ChainstateManager& chainman, const CBlockIndex* pindexPrev, bool unsigned_template = false)
 {
     const int nHeight = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;
 
@@ -4255,8 +4274,12 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     // * There must be at least one output whose scriptPubKey is a single 36-byte push, the first 4 bytes of which are
     //   {0xaa, 0x21, 0xa9, 0xed}, and the following 32 bytes are SHA256^2(witness root, witness reserved value). In case there are
     //   multiple, the last one is used.
-    if (!CheckWitnessMalleation(block, DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT), state)) {
+    const bool check_miner = pindexPrev && chainman.GetConsensus().miner_rules && !unsigned_template;
+    if (!CheckWitnessMalleation(block, DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT), state, check_miner)) {
         return false;
+    }
+    if (check_miner && !permissioned::VerifyBlockSignature(block, chainman.GetConsensus(), nHeight)) {
+        return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "bad-miner-signature");
     }
 
     // After the coinbase witness reserved value and commitment are verified,
@@ -4445,6 +4468,17 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         return false;
     }
 
+    if (const auto& rules = params.GetConsensus().miner_rules; rules && pindex->pprev &&
+        (pindex->pprev->nHeight == 0 || pindex->pprev->IsValid(BLOCK_VALID_SCRIPTS))) {
+        const auto& parent = permissioned::ParentRegistry(*pindex->pprev, *rules);
+        std::shared_ptr<const permissioned::Registry> next;
+        auto error = permissioned::CheckTransition(block, params.GetConsensus(), pindex->nHeight, parent, next);
+        if (!error.empty()) {
+            state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, error);
+            ActiveChainstate().InvalidBlockFound(pindex, state);
+            return false;
+        }
+    }
     // Header is valid/has work, merkle tree and segwit merkle tree are good...RELAY NOW
     // (but if it does not build on our best tip, let the SendMessages loop relay it)
     if (!IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
@@ -4560,7 +4594,7 @@ BlockValidationState TestBlockValidity(
     Chainstate& chainstate,
     const CBlock& block,
     const bool check_pow,
-    const bool check_merkle_root)
+    const bool check_merkle_root, const bool unsigned_template)
 {
     // Lock must be held throughout this function for two reasons:
     // 1. We don't want the tip to change during several of the validation steps
@@ -4603,7 +4637,7 @@ BlockValidationState TestBlockValidity(
         return state;
     }
 
-    if (!ContextualCheckBlock(block, state, chainstate.m_chainman, tip)) {
+    if (!ContextualCheckBlock(block, state, chainstate.m_chainman, tip, unsigned_template)) {
         if (state.IsValid()) NONFATAL_UNREACHABLE();
         return state;
     }
@@ -4618,7 +4652,7 @@ BlockValidationState TestBlockValidity(
     CCoinsViewCache view_dummy(&chainstate.CoinsTip());
 
     // Set fJustCheck to true in order to update, and not clear, validation caches.
-    if(!chainstate.ConnectBlock(block, state, &index_dummy, view_dummy, /*fJustCheck=*/true)) {
+    if(!chainstate.ConnectBlock(block, state, &index_dummy, view_dummy, /*fJustCheck=*/true, unsigned_template)) {
         if (state.IsValid()) NONFATAL_UNREACHABLE();
         return state;
     }

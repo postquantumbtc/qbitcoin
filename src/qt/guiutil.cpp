@@ -515,7 +515,7 @@ fs::path static StartupShortcutPath()
     if (chain == ChainType::MAIN)
         return GetSpecialFolderPath(CSIDL_STARTUP) / "Qbitcoin.lnk";
     if (chain == ChainType::TESTNET) // Remove this special case when testnet CBaseChainParams::DataDir() is incremented to "testnet4"
-        return GetSpecialFolderPath(CSIDL_STARTUP) / "Qbitcoin (Chernobyl).lnk";
+        return GetSpecialFolderPath(CSIDL_STARTUP) / "Qbitcoin (Aden).lnk";
     return GetSpecialFolderPath(CSIDL_STARTUP) / fs::u8path(strprintf("Qbitcoin (%s).lnk", ChainTypeToString(chain)));
 }
 

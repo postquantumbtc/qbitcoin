@@ -10,6 +10,7 @@
 #include <consensus/params.h>
 #include <crypto/hex_base.h>
 #include <kernel/messagestartchars.h>
+#include <kernel/permissioned_genesis.h>
 #include <kernel/signet.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -130,16 +131,12 @@ public:
          * The characters are rarely used upper ASCII, not valid as UTF-8, and produce
          * a large 32-bit integer with any alignment.
          */
-        pchMessageStart = {0x90, 0x8d, 0xeb, 0x15};
-        nDefaultPort = 9333;
+        nDefaultPort = QBIT_MAIN_P2P_PORT;
         nPruneAfterHeight = 100000;
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        genesis = CreateGenesisBlock(1796428800, 1046156837U, 0x1d00ffff, 1, 50 * COIN);
-        consensus.hashGenesisBlock = genesis.GetHash();
-        assert(consensus.hashGenesisBlock == uint256{"00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d"});
-        assert(genesis.hashMerkleRoot == uint256{"3dec136601e3c7a68fcf1282e9f0aec15350d82b2b7ccbd76d5e732fe795ab50"});
+        permissioned::InstallGenesis(consensus, genesis, pchMessageStart, permissioned::MAIN_GENESIS, 0);
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,0);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,5);
@@ -267,16 +264,12 @@ public:
         consensus.nMinimumChainWork = uint256{};
         consensus.defaultAssumeValid = uint256{};
 
-        pchMessageStart = {0xa0, 0x3a, 0x50, 0xc7};
-        nDefaultPort = 49333;
+        nDefaultPort = QBIT_ADEN_P2P_PORT;
         nPruneAfterHeight = 1000;
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        genesis = CreateGenesisBlock(1796428803, 3419153359U, 0x1d00ffff, 1, 50 * COIN);
-        consensus.hashGenesisBlock = genesis.GetHash();
-        assert(consensus.hashGenesisBlock == uint256{"000000003df68208bf350ff2c6ac634afc908138b28a1b730f8193a2e4f5bc50"});
-        assert(genesis.hashMerkleRoot == uint256{"3dec136601e3c7a68fcf1282e9f0aec15350d82b2b7ccbd76d5e732fe795ab50"});
+        permissioned::InstallGenesis(consensus, genesis, pchMessageStart, permissioned::ADEN_GENESIS, 2);
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,111);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,196);
@@ -284,7 +277,7 @@ public:
         base58Prefixes[EXT_PUBLIC_KEY] = {0x04, 0x35, 0x87, 0xCF};
         base58Prefixes[EXT_SECRET_KEY] = {0x04, 0x35, 0x83, 0x94};
 
-        bech32_hrp = "chernobyl";
+        bech32_hrp = "aden";
         silent_payments_hrp = "qtsp";
 
         fDefaultConsistencyChecks = false;
@@ -420,6 +413,11 @@ public:
         consensus.hashGenesisBlock = genesis.GetHash();
         assert(consensus.hashGenesisBlock == uint256{"4a727c5d8126acad7cb4ac4dc93ca477aa6801f3bdc65feb9c4e0fd76a0eb1e7"});
         assert(genesis.hashMerkleRoot == uint256{"3dec136601e3c7a68fcf1282e9f0aec15350d82b2b7ccbd76d5e732fe795ab50"});
+        if (opts.signed_genesis) {
+            const auto& input = *opts.signed_genesis;
+            permissioned::InstallGenesis(consensus, genesis, pchMessageStart,
+                {input.record, input.approvals, input.hash, input.extra_nonce, input.nonce}, input.network, true);
+        }
 
         fDefaultConsistencyChecks = true;
         m_is_mockable_chain = true;
@@ -481,9 +479,9 @@ std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
 
 std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
 {
-    const auto mainnet_msg = CChainParams::Main()->MessageStart();
+    const auto mainnet_msg = permissioned::MAIN_MAGIC;
     const auto testnet_msg = CChainParams::TestNet()->MessageStart();
-    const auto testnet4_msg = CChainParams::TestNet4()->MessageStart();
+    const auto testnet4_msg = permissioned::ADEN_MAGIC;
     const auto regtest_msg = CChainParams::RegTest()->MessageStart();
     const auto signet_msg = CChainParams::SigNet()->MessageStart();
 

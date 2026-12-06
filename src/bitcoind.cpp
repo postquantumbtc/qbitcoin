@@ -121,8 +121,10 @@ static bool ParseArgs(NodeContext& node, int argc, char* argv[])
         return InitError(Untranslated(strprintf("Error parsing command line arguments: %s", error)));
     }
 
-    if (auto error = common::InitConfig(args)) {
-        return InitError(error->message, error->details);
+    if (!HelpRequested(args) && !args.GetBoolArg("-version", false)) {
+        if (auto error = common::InitConfig(args)) {
+            return InitError(error->message, error->details);
+        }
     }
 
     // Error out when loose non-argument tokens are encountered on command line

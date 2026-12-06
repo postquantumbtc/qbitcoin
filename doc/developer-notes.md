@@ -335,8 +335,7 @@ to see it.
 ### Signet, testnet, and regtest modes
 
 If you are testing multi-machine code that needs to operate across the internet,
-you can run with either the `-signet` or the `-testnet4` config option to test
-with "play bitcoins" on a test network.
+use `-chain=aden` to test with Aden QBIT. Developer builds also support `-signet`.
 
 If you are testing something that can run on one machine, run with the
 `-regtest` option.  In regression test mode, blocks can be created on demand;

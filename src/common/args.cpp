@@ -159,7 +159,7 @@ std::list<SectionInfo> ArgsManager::GetUnrecognizedSections() const
         ChainTypeToString(ChainType::SIGNET),
         ChainTypeToString(ChainType::TESTNET),
         ChainTypeToString(ChainType::TESTNET4),
-        "testnet4", // Legacy spelling of the Chernobyl config section.
+        "testnet4", // Legacy spelling of the Aden config section.
         ChainTypeToString(ChainType::MAIN),
     };
 
@@ -172,7 +172,7 @@ std::list<SectionInfo> ArgsManager::GetUnrecognizedSections() const
 void ArgsManager::SelectConfigNetwork(const std::string& network)
 {
     LOCK(cs_args);
-    m_network = network == "testnet4" ? "chernobyl" : network;
+    m_network = network == "testnet4" ? "aden" : network;
 }
 
 bool ArgsManager::ParseParameters(int argc, const char* const argv[], std::string& error)
@@ -924,7 +924,7 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
     const bool fTestNet4 = get_net("-testnet4");
     const auto chain_arg = GetArg("-chain");
     if (!BUILD_TESTS && (fRegTest || fSigNet || fTestNet || chain_arg == "regtest" || chain_arg == "signet" || chain_arg == "test")) {
-        throw std::runtime_error("Supported Qbitcoin networks are main and chernobyl.");
+        throw std::runtime_error("Supported Qbitcoin networks are main and aden.");
     }
 
     if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 > 1) {

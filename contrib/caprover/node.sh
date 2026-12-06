@@ -2,9 +2,9 @@
 set -eu
 
 case "${QBIT_NETWORK:-}" in
-    main) genesis=00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d ;;
-    chernobyl) genesis=000000003df68208bf350ff2c6ac634afc908138b28a1b730f8193a2e4f5bc50 ;;
-    *) echo "Set QBIT_NETWORK to main or chernobyl." >&2; exit 64 ;;
+    main) genesis=000000001ef6dd17b33c25c1cf163313ecdce3cc82e9ec2f6df9f6505eebf5cd ;;
+    aden) genesis=00000000ce19ddec44138d2b45c79c4c31a803ebda67dcc15cfaab1691ad0c68 ;;
+    *) echo "Set QBIT_NETWORK to main or aden." >&2; exit 64 ;;
 esac
 
 datadir=/var/lib/qbitcoin

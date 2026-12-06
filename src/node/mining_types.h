@@ -150,7 +150,7 @@ struct CoinbaseTx {
      */
     CScript script_sig_prefix;
     /**
-     * The first (and only) witness stack element of the coinbase input.
+     * The witness reserved value in the first stack element of the coinbase input.
      *
      * Omitted for block templates without witness data.
      *

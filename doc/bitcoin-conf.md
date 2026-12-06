@@ -40,9 +40,7 @@ Comments may appear in two ways:
 
 ### Network specific options
 
-Network specific options can be:
-- placed into sections with headers `[main]` (not `[mainnet]`), `[test]` (not `[testnet]`, for testnet3), `[testnet4]`, `[signet]` or `[regtest]`;
-- prefixed with a chain name; e.g., `regtest.maxmempool=100`.
+Put public network options in `[main]` or `[aden]`. Developer networks use `[test]`, `[signet]` or `[regtest]`. A chain prefix also works, for example `regtest.maxmempool=100`.
 
 Network specific options take precedence over non-network specific options.
 If multiple values for the same option are found with the same precedence, the

@@ -98,14 +98,14 @@ def watch(connection, start_height, include_mempool):
 
 def main(args):
     parser = argparse.ArgumentParser(prog="qcli", add_help=False, allow_abbrev=False)
-    parser.add_argument("--network", choices=("main", "chernobyl"))
+    parser.add_argument("--network", choices=("main", "aden"))
     parser.add_argument("command", nargs=argparse.REMAINDER)
     opts, flags = parser.parse_known_args(args)
     command = opts.command
     native = [flag.lstrip("-") for flag in flags
               if flag.lstrip("-").partition("=")[0] in ("chain", "regtest", "signet", "testnet", "testnet4")]
-    if any(flag not in ("chain=main", "chain=chernobyl", "chain=testnet4", "testnet4", "testnet4=1") for flag in native):
-        parser.error("Choose main or chernobyl.")
+    if any(flag not in ("chain=main", "chain=aden", "chain=testnet4", "testnet4", "testnet4=1") for flag in native):
+        parser.error("Choose main or aden.")
     if opts.network and native:
         parser.error("Choose one network with --network or a Core chain option.")
     if not native:
@@ -127,7 +127,7 @@ def main(args):
         watch(connection, options.height, options.mempool)
         return
     if args in (["-help"], ["--help"], ["-?"]):
-        print("qcli [--network main|chernobyl] [Core options] COMMAND (default: main)\n"
+        print("qcli [--network main|aden] [Core options] COMMAND (default: main)\n"
               "qcli watch HEIGHT [--mempool]    Follow blocks and transactions from HEIGHT.\n", flush=True)
     if os.name == "nt":
         sys.exit(subprocess.call([*connection, *command]))

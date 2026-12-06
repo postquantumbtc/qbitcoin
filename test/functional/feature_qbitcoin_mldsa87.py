@@ -164,7 +164,7 @@ class QbitcoinTest(BitcoinTestFramework):
         datadir = node.datadir_path / "network-guard"
         datadir.mkdir()
         (datadir / "qbitcoin.conf").write_text(f"rpccookiefile={node.chain_path / '.cookie'}\n", encoding="utf8")
-        for network in ("main", "chernobyl"):
+        for network in ("main", "aden"):
             args = SimpleNamespace(network=network, command="status", datadir=datadir, rpcport=rpc_port(node.index))
             assert_raises_message(RuntimeError, f"genesis block does not match Qbitcoin {network}",
                                   cli["run"], args, Path(self.config["environment"]["BUILDDIR"]) / "bin")

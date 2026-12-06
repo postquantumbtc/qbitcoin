@@ -44,7 +44,7 @@ def main():
         with tempfile.TemporaryDirectory() as data:
             probe = subprocess.run([str(binaries/("qbitd" + suffix)), "-chain=regtest", "-datadir="+data],
                                    capture_output=True, text=True, timeout=12)
-            if probe.returncode == 0 or "Chernobyl" not in probe.stderr and "chernobyl" not in probe.stderr:
+            if probe.returncode == 0 or "Aden" not in probe.stderr and "aden" not in probe.stderr:
                 raise RuntimeError("Daemon did not reject the regression-test chain")
         for file in ("COPYING", "README.md", "qbit", "qcli", "qpeer"):
             shutil.copy2(ROOT / file, package / file)
@@ -52,6 +52,7 @@ def main():
             (package/"doc").mkdir(exist_ok=True)
             shutil.copy2(ROOT / "doc" / name_in_doc, package / "doc" / name_in_doc)
         shutil.copytree(ROOT/"contrib/peer", package/"contrib/peer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copytree(ROOT/"contrib/permissioned", package/"contrib/permissioned", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copy2(ROOT/"src/crypto/mldsa-native/LICENSE", package/"LICENSE-mldsa-native")
         subprocess.run([sys.executable, "-I", str(ROOT / "contrib/release/test_miner.py"), str(package)],
                        cwd=package, check=True, timeout=180)

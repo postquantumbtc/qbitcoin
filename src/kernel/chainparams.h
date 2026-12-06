@@ -22,6 +22,9 @@
 #include <unordered_map>
 #include <vector>
 
+inline constexpr uint16_t QBIT_MAIN_P2P_PORT{9333};
+inline constexpr uint16_t QBIT_ADEN_P2P_PORT{49333};
+
 struct AssumeutxoHash : public BaseHash<uint256> {
     explicit AssumeutxoHash(const uint256& hash) : BaseHash(hash) {}
 };
@@ -155,7 +158,13 @@ public:
      * RegTestOptions holds configurations for creating a regtest CChainParams.
      */
     struct RegTestOptions {
+        struct SignedGenesis {
+            std::string record, approvals, hash;
+            uint32_t extra_nonce, nonce;
+            uint8_t network;
+        };
         DeploymentOptions dep_opts{};
+        std::optional<SignedGenesis> signed_genesis;
         bool fastprune{false};
         bool enforce_bip94{false};
     };

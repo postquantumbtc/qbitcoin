@@ -12,10 +12,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
-CHAINS = {"main": 9332, "chernobyl": 49332}
+CHAINS = {"main": 9332, "aden": 49332}
 APPS = {
     "qbit-core-main": ("core", "/var/lib/qbitcoin", None),
-    "qbit-core-chernobyl": ("core", "/var/lib/qbitcoin", None),
+    "qbit-core-aden": ("core", "/var/lib/qbitcoin", None),
     "qbit-explorer": ("explorer", "/var/lib/qbit-explorer", "explorer.postquantumbtc.org"),
     "qbit-web": ("web", None, "postquantumbtc.org"),
     "qbit-swap": ("swap", None, "swap.postquantumbtc.org"),
@@ -62,22 +62,32 @@ def check_owner(name, project):
 
 
 def rpc_credentials():
+    import fcntl
     root = Path("/opt/qbit/shared")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = root / "rpc.json"
-    if not path.exists():
-        values = {net: {user: [secrets.token_hex(16), secrets.token_urlsafe(36)]
-                        for user in ("explorer", "wallet")} for net in CHAINS}
+    with (root / ".rpc.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = json.loads(path.read_text()) if path.exists() else {}
+        values = {}
+        for net in CHAINS:
+            if net in old:
+                values[net] = old[net]
+            else:
+                values[net] = {user: [secrets.token_hex(16), secrets.token_urlsafe(36)]
+                               for user in ("explorer", "wallet")}
+        if old == values:
+            return values
         tmp = root / (".rpc-"+secrets.token_hex(8))
-        with os.fdopen(os.open(tmp, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600), "w") as out:
-            json.dump(values, out)
         try:
-            os.link(tmp, path)
-        except FileExistsError:
-            pass
+            with os.fdopen(os.open(tmp, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600), "w") as out:
+                json.dump(values, out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, path)
         finally:
-            tmp.unlink()
-    return json.loads(path.read_text())
+            tmp.unlink(missing_ok=True)
+        return values
 
 
 def proxy_config():
