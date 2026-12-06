@@ -264,14 +264,14 @@ def run(args, bin_dir=BIN):
     except RuntimeError as error:
         if args.command != "start":
             raise RuntimeError(f"Could not reach {args.network}. Check ./qbit --network {args.network} start.\n{error}") from error
-        # An occupied port may be warming up or belong to a different service.
+        # Test whether Core can bind the port. A connect to an unused Windows port can time out.
         try:
-            with socket.create_connection(("127.0.0.1", args.rpcport), timeout=2):
-                pass
-        except ConnectionRefusedError:
-            pass
-        else:
-            raise RuntimeError(f"RPC port {args.rpcport} is already in use.\n{error}") from error
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                option = socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR
+                probe.setsockopt(socket.SOL_SOCKET, option, 1)
+                probe.bind(("127.0.0.1", args.rpcport))
+        except OSError as bind_error:
+            raise RuntimeError(f"Cannot bind local RPC port {args.rpcport}: {bind_error}\n{error}") from bind_error
         node = [bin_dir / ("qbitd" + EXE), *common, "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1/32"]
         if os.name == "nt":
             subprocess.Popen(node, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,

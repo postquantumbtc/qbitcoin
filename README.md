@@ -13,7 +13,7 @@ CapRover runs one Core node for the selected chain. The same source image serves
 
 ## Connect a node and mine
 
-Download and extract the latest Core archive for your OS. Open both terminals in the extracted folder containing `qpeer`, `qcli` and `qbit`. Install Python 3.10 or newer. The release includes the native mining worker. [Core downloads](https://github.com/postquantumbtc/qbitcoin/releases/latest)
+Download and extract the latest Core archive for your OS. For standalone mining, use v0.1.2 or newer. Open both terminals in the extracted folder containing `qpeer`, `qcli` and `qbit`. Install Python 3.10 or newer. [Core downloads](https://github.com/postquantumbtc/qbitcoin/releases/latest)
 
 **1. Start the peer bridge in the first terminal and leave it open.** Check `python3 --version`. If it reports an older Python, use your installed version for the first command, for example `python3.14 -m venv .venv-peer`. Create the environment and install the dependency once. On later starts, activate it and run `./qpeer`.
 
