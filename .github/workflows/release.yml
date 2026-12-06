@@ -20,9 +20,9 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
     with:
-      source_ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      source_ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
   package:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev libsqlite3-dev libevent-dev
@@ -62,13 +62,19 @@ jobs:
               ;;
             *) cmake -S . -B build -G Ninja "${args[@]}" ;;
           esac
+      - name: Read the package version from the configured source
+        env:
+          SOURCE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt | tr -d '\r')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -z "$SOURCE_TAG" || "$SOURCE_TAG" == "v$version" ]]
+          echo "TAG=v$version" >> "$GITHUB_ENV"
       - name: Build the node, CLI and utilities
         run: cmake --build build --config Release --parallel 3 --target qbitd qbit-cli qbit-core qbit-tx qbit-util qbit-wallet
       - name: Embed the Windows application manifests
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
@@ -93,7 +99,6 @@ jobs:
       - name: Check native binaries and package
         env:
           PLATFORM: ${{ matrix.platform }}
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: python contrib/release/package.py --build build --output out --platform "$PLATFORM" --tag "$TAG"
       - name: Report Windows loader diagnostics
         if: failure() && runner.os == 'Windows'

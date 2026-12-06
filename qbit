@@ -234,6 +234,20 @@ def mine(args, network, bin_dir, common):
             print(block_hash, flush=True)
 
 
+def wait_for_started_node(process, rpc):
+    deadline = time.monotonic() + 60
+    while True:
+        if process.poll() is not None:
+            raise RuntimeError(f"Core exited during startup (code {process.returncode}). See debug.log in the node data directory.")
+        try:
+            # Each invocation reads the current cookie, including one created during startup.
+            return rpc("-rpcclienttimeout=2", "getblockhash", "0")
+        except RuntimeError as error:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Core did not become ready within 60 seconds.\n{error}") from error
+            time.sleep(0.25)
+
+
 def run(args, bin_dir=BIN):
     network = NETWORKS[args.network]
     common = [f"-chain={args.network}", f"-datadir={args.datadir}", f"-rpcport={args.rpcport}"]
@@ -274,9 +288,9 @@ def run(args, bin_dir=BIN):
             raise RuntimeError(f"Cannot bind local RPC port {args.rpcport}: {bind_error}\n{error}") from bind_error
         node = [bin_dir / ("qbitd" + EXE), *common, "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1/32"]
         if os.name == "nt":
-            subprocess.Popen(node, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            genesis = rpc("-rpcwait", "-rpcwaittimeout=60", "getblockhash", "0")
+            process = subprocess.Popen(node, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            genesis = wait_for_started_node(process, rpc)
         else:
             subprocess.run([*node, "-daemonwait"], check=True)
             genesis = rpc("getblockhash", "0")

@@ -1,6 +1,7 @@
 """Exercise the packaged miner with deterministic RPC results and real native proof of work."""
 
 import json
+import runpy
 import socket
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import threading
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import Mock, call
 
 
 GENESIS = "00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d"
@@ -22,6 +24,13 @@ def hash256(data):
 
 
 def check_node(package):
+    rpc = Mock(side_effect=[RuntimeError("Authentication cookie is not ready"), GENESIS])
+    process = Mock()
+    process.poll.return_value = None
+    wait = runpy.run_path(str(package / "qbit"))["wait_for_started_node"]
+    assert wait(process, rpc) == GENESIS
+    assert rpc.call_args_list == [call("-rpcclienttimeout=2", "getblockhash", "0")] * 2
+
     with tempfile.TemporaryDirectory() as data:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
