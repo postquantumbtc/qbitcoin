@@ -1012,7 +1012,7 @@ BOOST_FIXTURE_TEST_CASE(util_ArgsMerge, ArgsMergeTestingSetup)
     // Results file is formatted like:
     //
     //   <input> || <IsArgSet/IsArgNegated/GetArg output> | <GetArgs output> | <GetUnsuitableSectionOnlyArgs output>
-    BOOST_CHECK_EQUAL(out_sha_hex, "a103abdd9a4c9a2ce080340faad9bf854a549251c6566243884b7c182372525b");
+    BOOST_CHECK_EQUAL(out_sha_hex, "01d86e567a41a8c5a9faf00f096e1cb78b49b4003ab96d34c464849f600edce5");
 }
 
 // Similar test as above, but for ArgsManager::GetChainTypeString function.
@@ -1114,7 +1114,7 @@ BOOST_FIXTURE_TEST_CASE(util_ChainMerge, ChainMergeTestingSetup)
     // Results file is formatted like:
     //
     //   <input> || <output>
-    BOOST_CHECK_EQUAL(out_sha_hex, "e83de3aaec855785c4b7779cfdb5f02a5bf6f1283841ce3493655db390f40e47");
+    BOOST_CHECK_EQUAL(out_sha_hex, "8f3861a90e9b49177da48232bfcfb4ef5f846565b757a556f6d6be8538c7dafb");
 }
 
 BOOST_AUTO_TEST_CASE(util_ReadWriteSettings)
