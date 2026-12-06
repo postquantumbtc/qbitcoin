@@ -13,8 +13,12 @@
 #include <common/license_info.h>
 #include <common/system.h>
 #include <compat/compat.h>
+#include <consensus/merkle.h>
+#include <consensus/validation.h>
 #include <core_io.h>
 #include <crypto/sha256.h>
+#include <hash.h>
+#include <random.h>
 #include <streams.h>
 #include <univalue.h>
 #include <util/check.h>
@@ -22,9 +26,12 @@
 #include <util/strencodings.h>
 #include <util/translation.h>
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <functional>
+#include <iostream>
+#include <iterator>
 #include <memory>
 #include <thread>
 
@@ -39,6 +46,7 @@ static void SetupBitcoinUtilArgs(ArgsManager &argsman)
     argsman.AddArg("-version", "Print version and exit", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
 
     argsman.AddCommand("grind", "Perform proof of work on hex header string");
+    argsman.AddCommand("grindblock", "Read a getblocktemplate JSON object from stdin and mine a block for the supplied payout script");
     argsman.AddCommand("getchainparams", "Get hardcoded parameters for the selected chain");
 
     SetupChainParamsBaseOptions(argsman);
@@ -66,7 +74,8 @@ static int AppInitUtil(ArgsManager& args, int argc, char* argv[])
                 "The qbit-util tool provides bitcoin related functionality that does not rely on the ability to access a running node. Available [commands] are listed below.\n"
                 "\n"
                 "Usage:  qbit-util [options] [command]\n"
-                "or:     qbit-util [options] grind <hex-block-header>\n";
+                "or:     qbit-util [options] grind <hex-block-header>\n"
+                "or:     qbit-util grindblock <hex-payout-script>\n";
             strUsage += "\n" + args.GetHelpMessage();
         }
 
@@ -115,19 +124,8 @@ static void grind_task(uint32_t nBits, CBlockHeader header, uint32_t offset, uin
     }
 }
 
-static int Grind(const std::vector<std::string>& args, std::string& strPrint)
+static bool GrindHeader(CBlockHeader& header)
 {
-    if (args.size() != 1) {
-        strPrint = "Must specify block header to grind";
-        return EXIT_FAILURE;
-    }
-
-    CBlockHeader header;
-    if (!DecodeHexBlockHeader(header, args[0])) {
-        strPrint = "Could not decode block header";
-        return EXIT_FAILURE;
-    }
-
     uint32_t nBits = header.nBits;
     std::atomic<bool> found{false};
     uint32_t proposed_nonce{};
@@ -143,7 +141,22 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
     }
     if (found) {
         header.nNonce = proposed_nonce;
-    } else {
+    }
+    return found;
+}
+
+static int Grind(const std::vector<std::string>& args, std::string& strPrint)
+{
+    if (args.size() != 1) {
+        strPrint = "Must specify block header to grind";
+        return EXIT_FAILURE;
+    }
+    CBlockHeader header;
+    if (!DecodeHexBlockHeader(header, args[0])) {
+        strPrint = "Could not decode block header";
+        return EXIT_FAILURE;
+    }
+    if (!GrindHeader(header)) {
         strPrint = "Could not satisfy difficulty target";
         return EXIT_FAILURE;
     }
@@ -151,6 +164,89 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
     DataStream ss{};
     ss << header;
     strPrint = HexStr(ss);
+    return EXIT_SUCCESS;
+}
+
+static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
+{
+    for (const auto& rule : tmpl["rules"].get_array().getValues()) {
+        if (rule.get_str().starts_with("!") && rule.get_str() != "!segwit") {
+            throw std::runtime_error("Unsupported mandatory template rule: " + rule.get_str());
+        }
+    }
+    CBlock block;
+    const auto previous{uint256::FromHex(tmpl["previousblockhash"].get_str())};
+    const auto bits{ToIntegral<uint32_t>(tmpl["bits"].get_str(), 16)};
+    const auto target{uint256::FromHex(tmpl["target"].get_str())};
+    bool negative{}, overflow{};
+    if (!previous || !bits || !target || target->IsNull() ||
+        arith_uint256{}.SetCompact(*bits, &negative, &overflow) != UintToArith256(*target) || negative || overflow) {
+        throw std::runtime_error("Invalid block template header or difficulty target");
+    }
+    block.hashPrevBlock = *previous;
+    block.nBits = *bits;
+    block.nVersion = tmpl["version"].getInt<int32_t>();
+    block.nTime = tmpl["curtime"].getInt<uint32_t>();
+
+    const auto height{tmpl["height"].getInt<int32_t>()};
+    const auto reward{tmpl["coinbasevalue"].getInt<CAmount>()};
+    if (height < 1 || !MoneyRange(reward)) throw std::runtime_error("Invalid coinbase height or amount");
+    CMutableTransaction coinbase;
+    coinbase.nLockTime = height - 1;
+    auto& input{coinbase.vin.emplace_back()};
+    input.nSequence = CTxIn::MAX_SEQUENCE_NONFINAL;
+    input.scriptSig << height;
+    for (const auto& aux : tmpl["coinbaseaux"].get_obj().getValues()) {
+        const auto bytes{TryParseHex<unsigned char>(aux.get_str())};
+        if (!bytes) throw std::runtime_error("Invalid coinbase auxiliary data");
+        input.scriptSig.insert(input.scriptSig.end(), bytes->begin(), bytes->end());
+    }
+    std::array<unsigned char, 16> extra_nonce;
+    GetRandBytes(extra_nonce);
+    input.scriptSig << extra_nonce;
+    if (input.scriptSig.size() > 100) throw std::runtime_error("Coinbase script exceeds the consensus limit");
+    coinbase.vout.emplace_back(reward, payout);
+
+    block.vtx.emplace_back(); // Reserve the coinbase position for the witness merkle tree.
+    for (const auto& entry : tmpl["transactions"].get_array().getValues()) {
+        CMutableTransaction tx;
+        if (!DecodeHexTx(tx, entry["data"].get_str())) throw std::runtime_error("Invalid template transaction");
+        block.vtx.push_back(MakeTransactionRef(std::move(tx)));
+    }
+    if (tmpl.exists("default_witness_commitment")) {
+        const auto script{ParseHex(tmpl["default_witness_commitment"].get_str())};
+        coinbase.vout.emplace_back(0, CScript(script.begin(), script.end()));
+        input.scriptWitness = CScriptWitness{{std::vector<unsigned char>(32, 0)}};
+    }
+    block.vtx.front() = MakeTransactionRef(std::move(coinbase));
+    if (tmpl.exists("default_witness_commitment")) {
+        const uint256 expected{(HashWriter{} << BlockWitnessMerkleRoot(block) << uint256::ZERO).GetHash()};
+        const CScript& script{block.vtx.front()->vout.back().scriptPubKey};
+        if (GetWitnessCommitmentIndex(block) != 1 || !std::equal(expected.begin(), expected.end(), script.begin() + 6)) {
+            throw std::runtime_error("Template transactions do not match the witness commitment");
+        }
+    }
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    return block;
+}
+
+static int GrindBlock(const std::vector<std::string>& args, std::string& strPrint)
+{
+    if (args.size() != 1) throw std::runtime_error("Specify one ML-DSA-87 payout script");
+    const auto bytes{ParseHex(args[0])};
+    const CScript payout(bytes.begin(), bytes.end());
+    if (!payout.IsPayToMLDSA87()) throw std::runtime_error("Invalid ML-DSA-87 payout script");
+    const std::string json{std::istreambuf_iterator<char>{std::cin}, {}};
+    UniValue tmpl;
+    if (!tmpl.read(json)) throw std::runtime_error("Expected getblocktemplate JSON on stdin");
+    CBlock block{BlockFromTemplate(tmpl, payout)};
+    if (!GrindHeader(block)) {
+        strPrint = "Could not satisfy difficulty target";
+        return EXIT_FAILURE;
+    }
+    DataStream data;
+    data << TX_WITH_WITNESS(block);
+    strPrint = HexStr(data);
     return EXIT_SUCCESS;
 }
 
@@ -241,6 +337,8 @@ MAIN_FUNCTION
     try {
         if (cmd->command == "grind") {
             ret = Grind(cmd->args, strPrint);
+        } else if (cmd->command == "grindblock") {
+            ret = GrindBlock(cmd->args, strPrint);
         } else if (cmd->command == "getchainparams") {
             ret = GetChainParams(cmd->args, strPrint);
         } else {

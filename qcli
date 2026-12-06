@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BIN = ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"
-CLI = BIN / "qbit-cli"
+CLI = BIN / ("qbit-cli.exe" if os.name == "nt" else "qbit-cli")
 # Bound server-side waits so an interrupted terminal releases its RPC worker.
 WAIT_MS = 30_000
 MEMPOOL_INTERVAL = 1.0
@@ -129,6 +129,8 @@ def main(args):
     if args in (["-help"], ["--help"], ["-?"]):
         print("qcli [--network main|chernobyl] [Core options] COMMAND (default: main)\n"
               "qcli watch HEIGHT [--mempool]    Follow blocks and transactions from HEIGHT.\n", flush=True)
+    if os.name == "nt":
+        sys.exit(subprocess.call([*connection, *command]))
     os.execv(CLI, [*connection, *command])
 
 
@@ -136,7 +138,7 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except FileNotFoundError:
-        sys.exit(f"{CLI} was not found. Run `cmake --build build --target qbit-cli` in {ROOT}.")
+        sys.exit(f"Could not find {CLI}. Extract the complete Core release or build the qbit-cli target.")
     except subprocess.CalledProcessError as error:
         print(error.stderr.strip(), file=sys.stderr)
         sys.exit(error.returncode)

@@ -186,7 +186,7 @@ class QbitcoinTest(BitcoinTestFramework):
         args = SimpleNamespace(network="integration", address=address, blocks=1, rpc_command=transport)
         output = StringIO()
         with redirect_stdout(output):
-            runpy.run_path(str(root / "qbit_miner.py"))["mine"](
+            runpy.run_path(str(root / "qbit"))["mine"](
                 args, SimpleNamespace(genesis=node.getblockhash(0), hrp="qbcrt"), binaries, [],
             )
         assert_equal(output.getvalue().strip(), node.getbestblockhash())

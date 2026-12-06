@@ -5,7 +5,9 @@
 
 import argparse
 import json
+import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -18,6 +20,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent
 BIN = ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"
+EXE = ".exe" if os.name == "nt" else ""
 
 
 class Network(NamedTuple):
@@ -104,7 +107,11 @@ def arguments():
     if args.command in ("send", "address") and not args.wallet:
         parser.error("Select a loaded wallet with --wallet NAME.")
     if args.datadir is None:
-        args.datadir = Path.home() / ("Library/Application Support/Qbitcoin" if sys.platform == "darwin" else ".qbitcoin")
+        if os.name == "nt":
+            legacy = Path(os.environ["APPDATA"]) / "Qbitcoin"
+            args.datadir = legacy if legacy.exists() else Path(os.environ["LOCALAPPDATA"]) / "Qbitcoin"
+        else:
+            args.datadir = Path.home() / ("Library/Application Support/Qbitcoin" if sys.platform == "darwin" else ".qbitcoin")
     args.datadir = args.datadir.expanduser().resolve()
     return args
 
@@ -137,17 +144,106 @@ def print_node_transaction(tx, rpc_json):
         print(f"Block  {block['height']}  {tx['blockhash']}")
 
 
+def grind_block(executable, template_json, template, payout_script, rpc):
+    with subprocess.Popen([executable, "grindblock", payout_script], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as worker:
+        deadline = time.monotonic() + 120
+        try:
+            while True:
+                try:
+                    output, error = worker.communicate(input=template_json, timeout=15)
+                    break
+                except subprocess.TimeoutExpired:
+                    template_json = None  # communicate resumes the original write on the next call.
+                    if time.monotonic() >= deadline or rpc("getbestblockhash") != template["previousblockhash"]:
+                        return None
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.communicate()
+    if worker.returncode:
+        if error.strip() == "Could not satisfy difficulty target":
+            return None
+        raise RuntimeError(error.strip() or "Local mining worker failed.")
+    return output.strip()
+
+
+def submitted_confirmations(rpc, block_hash):
+    # Allow a newly submitted header a moment to appear in the node's index.
+    for delay in (0, 0.25, 0.75):
+        if delay:
+            time.sleep(delay)
+        try:
+            return json.loads(rpc("getblockheader", block_hash))["confirmations"]
+        except RPCNotFound:
+            pass
+    return None
+
+
+def mine(args, network, bin_dir, common):
+    command = shlex.split(args.rpc_command) if args.rpc_command else [bin_dir / ("qbit-cli" + EXE), *common, "-rpcconnect=127.0.0.1"]
+    if not command:
+        raise RuntimeError("The RPC command is empty.")
+    worker = bin_dir / ("qbit-util" + EXE)
+
+    def rpc(method, *params):
+        # A full block can exceed the operating system's argument length limit.
+        try:
+            result = subprocess.run([*command, "-stdin", method], input="".join(p + "\n" for p in params),
+                                    capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(f"RPC timed out during {method}.") from error
+        if result.returncode:
+            message = result.stderr.strip() or f"RPC failed during {method}."
+            if "error code: -5" in message.splitlines():
+                raise RPCNotFound(message)
+            raise RuntimeError(message)
+        return result.stdout.strip()
+
+    if rpc("getblockhash", "0") != network.genesis:
+        raise RuntimeError(f"The mining node is on a different chain from {args.network}.")
+    address = json.loads(rpc("validateaddress", args.address))
+    if (not address["isvalid"] or not args.address.lower().startswith(network.hrp + "1z")
+            or address.get("witness_version") != 2 or len(address.get("witness_program", "")) != 64):
+        raise RuntimeError(f"Supply a {network.hrp}1z… ML-DSA-87 reward address for {args.network}.")
+
+    accepted = set()
+    while len(accepted) < args.blocks:
+        work = rpc("getblocktemplate", '{"rules":["segwit"]}')
+        template = json.loads(work)
+        print(f"Mining {args.network} height {template['height']} on this computer", file=sys.stderr, flush=True)
+        block = grind_block(worker, work, template, "5220" + address["witness_program"], rpc)
+        if block is None:
+            continue
+        header = bytes.fromhex(block[:160])
+        block_hash = sha256(sha256(header).digest()).digest()[::-1].hex()
+        outcome = rpc("submitblock", block)
+        if outcome in ("inconclusive-not-best-prevblk", "stale-prevblk"):
+            continue
+        if outcome not in ("", "inconclusive", "duplicate", "duplicate-inconclusive"):
+            raise RuntimeError(f"Core rejected the block: {outcome}")
+        confirmations = submitted_confirmations(rpc, block_hash)
+        if confirmations is None:
+            print(f"Block {block_hash} is not indexed yet. Requesting a new template.", file=sys.stderr, flush=True)
+            continue
+        if confirmations < 1:
+            print(f"Block {block_hash} is outside the active chain. Requesting a new template.", file=sys.stderr, flush=True)
+            continue
+        if block_hash not in accepted:
+            accepted.add(block_hash)
+            print(block_hash, flush=True)
+
+
 def run(args, bin_dir=BIN):
     network = NETWORKS[args.network]
     common = [f"-chain={args.network}", f"-datadir={args.datadir}", f"-rpcport={args.rpcport}"]
 
     if args.command == "mine":
-        from qbit_miner import mine
         mine(args, network, bin_dir, common)
         return
 
     def rpc(method, *params, wallet=None):
-        cmd = [bin_dir / "qbit-cli", *common, "-rpcconnect=127.0.0.1"]
+        cmd = [bin_dir / ("qbit-cli" + EXE), *common, "-rpcconnect=127.0.0.1"]
         if wallet is not None:
             cmd.append(f"-rpcwallet={wallet}")
         result = subprocess.run([*cmd, method, *params], capture_output=True, text=True)
@@ -176,9 +272,14 @@ def run(args, bin_dir=BIN):
             pass
         else:
             raise RuntimeError(f"RPC port {args.rpcport} is already in use.\n{error}") from error
-        subprocess.run([bin_dir / "qbitd", *common, "-daemonwait",
-                        "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1/32"], check=True)
-        genesis = rpc("getblockhash", "0")
+        node = [bin_dir / ("qbitd" + EXE), *common, "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1/32"]
+        if os.name == "nt":
+            subprocess.Popen(node, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            genesis = rpc("-rpcwait", "-rpcwaittimeout=60", "getblockhash", "0")
+        else:
+            subprocess.run([*node, "-daemonwait"], check=True)
+            genesis = rpc("getblockhash", "0")
     if genesis != network.genesis:
         raise RuntimeError(f"The RPC server's genesis block does not match Qbitcoin {args.network}.")
     chain = rpc_json("getblockchaininfo")
@@ -252,6 +353,6 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit(130)
     except FileNotFoundError as error:
-        sys.exit(f"Could not find {error.filename}. Follow the build instructions in README.md.")
+        sys.exit(f"Could not find {error.filename}. Extract the complete Core release or follow the source build instructions.")
     except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

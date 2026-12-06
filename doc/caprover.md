@@ -21,22 +21,9 @@ The single-writer Core volumes are pinned to the storage node and owned by UID/G
 
 The public transport is `wss://postquantumbtc.org/p2p/main` or `wss://postquantumbtc.org/p2p/chernobyl` on port 443. The gateway forwards the binary P2P stream to its fixed Core service. CapRover’s web proxy overwrites `X-Qbit-Edge` with the actual upstream connection address. The gateway requires a Cloudflare source address, an HTTPS origin connection reported by the reverse proxy, the organization hostname and the Qbitcoin WebSocket subprotocol. The peer helper checks every DNS answer against the Cloudflare ranges, connects to one of those addresses and validates TLS for the domain. Both sides use the published IPv4 and IPv6 lists in the web repository and Core’s `contrib/peer/`. Refresh those files from Cloudflare when its ranges change. CapRover terminates origin HTTPS on its reverse proxy. Cloudflare proxies all four public hostnames and validates their origin certificates in Full (strict) mode. [Cloudflare IP ranges](https://www.cloudflare.com/ips/) · [Supported proxied ports](https://developers.cloudflare.com/fundamentals/reference/network-ports/) · [Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
 
-Download and extract the [Peer CLI](https://postquantumbtc.org/downloads/peer) to connect from a PC without a Core source checkout. Its README includes the two network commands. From a Core checkout, install the bridge dependency in a virtual environment and keep the bridge running.
+The Core release includes the bridge. Follow the two-terminal instructions from the extracted release folder. The standalone ZIP also works with an existing Core installation. [Connect a node and mine](../README.md#connect-a-node-and-mine) · [Standalone peer ZIP](https://postquantumbtc.org/downloads/peer)
 
-```sh
-python3 -m venv .venv-peer
-.venv-peer/bin/python -m pip install -r contrib/peer/requirements.txt
-.venv-peer/bin/python qpeer --network main
-```
-
-Start a local mainnet node and give it the bridge address. Set the data directory flags used by that node when invoking the RPC client.
-
-```sh
-build/bin/qbit-cli -chain=main addnode "127.0.0.1:19338" add
-build/bin/qbit-cli -chain=main getpeerinfo
-```
-
-Use `--network chernobyl`, `-chain=chernobyl` and loopback port `49338` for Chernobyl. The bridge reports the Cloudflare IP used by the TLS connection. Core sees the local bridge endpoint in `getpeerinfo`. For automatic reconnection after a local node restart, place the loopback peer under the correct network section as `addnode=127.0.0.1:19338` or `addnode=127.0.0.1:49338`.
+The bridge shows the Cloudflare IP used for TLS. Run `./qcli getpeerinfo` on mainnet or `./qcli --network chernobyl getpeerinfo` on Chernobyl to see the local bridge endpoint. For reconnection after a node restart, add `addnode=127.0.0.1:19338` under `[main]` or `addnode=127.0.0.1:49338` under `[chernobyl]` in `qbitcoin.conf`.
 
 For the **first standalone mainnet node**, set `QBIT_BOOTSTRAP_MINING=1` if RPC miners will connect before any P2P peers. This allows Core to issue work without peers. The initial-sync exception applies only while genesis is the highest known header and block. Return the setting to `0` once a P2P peer is available. Chernobyl already serves templates without peers. Block validation and proof of work apply in both cases.
 
@@ -90,12 +77,7 @@ Verify `GET /healthz` on the wallet and web service and `GET /api/v1/network` on
 
 ## Mine on the operator's PC
 
-The PC requests a block template, pays the coinbase to your public address, searches SHA-256d nonces with its own CPU, and submits solved blocks. Core in the container validates and relays them. One or more PCs can use the same node. Each work item has a random extra nonce. The worker refreshes work when the tip changes. Use Python 3.10 or newer and the Core checkout on each miner.
-
-```sh
-cmake -S . -B build -DENABLE_IPC=OFF -DBUILD_UTIL=ON -DBUILD_TESTS=OFF
-cmake --build build --parallel --target qbit-util
-```
+The PC requests a template, pays the coinbase to your address, searches for proof of work with its own CPU, and submits the block to Core. One or more PCs can use the same node. Each template gets a random extra nonce. The miner checks its submitted block hash against the active chain and requests fresh work if the block lands on a side chain. Run the commands below from an extracted Core release with Python 3.10 or newer.
 
 For operator-owned PCs, use an SSH alias that can execute Docker commands on the host running the CapRover task. SSH transports the RPC requests. The cookie stays inside the container. Use the recipient's own Chernobyl address from Wallet Generator or Core. The public fixture addresses in the integration guide are only for testing.
 

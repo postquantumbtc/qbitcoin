@@ -11,7 +11,40 @@ Qbitcoin is a Bitcoin Core fork with its own genesis block. Each spendable outpu
 
 CapRover runs one Core node for the selected chain. The same source image serves either network with a dedicated volume. Operator PCs can mine using their own CPU and submit blocks over SSH. [CapRover deployment and remote mining](doc/caprover.md) · [Network operator guide](doc/qbitcoin-networks.md) · [Wallet and API integration](doc/qbitcoin-integration.md)
 
-The standalone peer launcher includes the client distributed by the [QBIT web repository](https://github.com/postquantumbtc/web). The public QBIT release version is separate from the inherited RPC compatibility version.
+## Connect a node and mine
+
+Download and extract the latest Core archive for your OS. Open both terminals in the extracted folder containing `qpeer`, `qcli` and `qbit`. Install Python 3.10 or newer. The release includes the native mining worker. [Core downloads](https://github.com/postquantumbtc/qbitcoin/releases/latest)
+
+**1. Start the peer bridge in the first terminal and leave it open.** Check `python3 --version`. If it reports an older Python, use your installed version for the first command, for example `python3.14 -m venv .venv-peer`. Create the environment and install the dependency once. On later starts, activate it and run `./qpeer`.
+
+```bash
+python3 -m venv .venv-peer
+source .venv-peer/bin/activate
+python -m pip install -r contrib/peer/requirements.txt
+./qpeer
+```
+
+**2. Connect your node in the second terminal.**
+
+```bash
+source .venv-peer/bin/activate
+./qbit start
+./qcli addnode 127.0.0.1:19338 add
+./qcli getconnectioncount
+./qcli getblockchaininfo
+```
+
+Run `addnode` once per node session. Wait for at least one connection and for `initialblockdownload` to read `false`.
+
+**3. Mine to your own receiving address.** Replace `YOUR_MAINNET_ADDRESS` with your `qbc1z…` address. The command prints the hash of an active-chain block and then exits. Use `--blocks N` to mine more.
+
+```bash
+./qbit mine YOUR_MAINNET_ADDRESS
+```
+
+For Chernobyl, add `--network chernobyl` immediately after each launcher, use loopback port `49338` and supply your `chernobyl1z…` address.
+
+In Windows PowerShell, create the environment with `py -3 -m venv .venv-peer` and activate it in each terminal with `.\.venv-peer\Scripts\Activate.ps1`. Use `python qpeer`, `python qcli` and `python qbit` with the same arguments.
 
 ## Build the CLI
 

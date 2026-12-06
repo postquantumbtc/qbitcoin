@@ -1,0 +1,117 @@
+"""Exercise the packaged miner with deterministic RPC results and real native proof of work."""
+
+import json
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+
+GENESIS = "00000000640d0c82c305402d11e5018add66a264e038d72f295e08e4049a2f7d"
+PROGRAM = "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
+ADDRESS = "qbc1zj8wr38865q28pdlkdmhytf9wjqndz4yp0365ml3z9x9nlgjpllxsf76jqg"
+TARGET = "7fffff" + "00" * 29
+
+
+def hash256(data):
+    return sha256(sha256(data).digest()).digest()
+
+
+def check_node(package):
+    with tempfile.TemporaryDirectory() as data:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = str(listener.getsockname()[1])
+        (Path(data) / "qbitcoin.conf").write_text("listen=0\nconnect=0\ndnsseed=0\nfixedseeds=0\n")
+        node = [sys.executable, "-I", str(package / "qbit"), "--datadir", data, "--rpcport", port]
+        cli = [sys.executable, "-I", str(package / "qcli"), "-datadir=" + data, "-rpcport=" + port]
+        try:
+            subprocess.run([*node, "start"], cwd=data, check=True, timeout=70)
+            assert subprocess.check_output([*cli, "getblockhash", "0"], cwd=data, text=True).strip() == GENESIS
+        finally:
+            if (Path(data) / ".cookie").exists():
+                subprocess.run([*node, "stop"], cwd=data, check=True, timeout=35)
+
+
+def check_package(package):
+    outcomes = [("inconclusive", -1), ("inconclusive", 2), ("inconclusive", None),
+                ("duplicate", 1), (None, 1), ("bad-cb-amount", None)]
+    submitted = []
+    checked = []
+
+    def rpc(method, params):
+        if method == "getblockhash":
+            assert params == [0]
+            return GENESIS
+        if method == "validateaddress":
+            assert params == [ADDRESS]
+            return {"isvalid": True, "witness_version": 2, "witness_program": PROGRAM}
+        if method == "getblocktemplate":
+            height = len(submitted) + 1
+            return {"height": height, "previousblockhash": f"{height:064x}", "version": 4,
+                    "curtime": 1700000000, "bits": "207fffff", "target": TARGET, "rules": ["!segwit"],
+                    "transactions": [], "coinbasevalue": 5_000_000_000, "coinbaseaux": {},
+                    "default_witness_commitment": "6a24aa21a9ed" + hash256(bytes(64)).hex()}
+        if method == "submitblock":
+            block = bytes.fromhex(params[0])
+            header = block[:80]
+            block_hash = hash256(header)[::-1].hex()
+            assert int(block_hash, 16) <= int(TARGET, 16)
+            assert int.from_bytes(header[4:36], "little") == len(submitted) + 1
+            assert bytes.fromhex("5220" + PROGRAM) in block[80:]
+            submitted.append(block_hash)
+            return outcomes[len(submitted) - 1][0]
+        if method == "getblockheader":
+            assert params == [submitted[-1]]
+            first_lookup = not checked or checked[-1] != params[0]
+            checked.append(params[0])
+            confirmations = outcomes[len(submitted) - 1][1]
+            if confirmations is None or (len(submitted) == 2 and first_lookup):
+                raise KeyError("Block not found")
+            return {"confirmations": confirmations}
+        raise AssertionError(method)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reply = {"jsonrpc": "2.0", "id": request["id"]}
+            try:
+                reply["result"] = rpc(request["method"], request["params"])
+            except KeyError:
+                reply["error"] = {"code": -5, "message": "Block not found"}
+            body = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as data:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            (Path(data) / ".cookie").write_text("operator:test")
+            command = [sys.executable, "-I", str(package / "qbit"), "--datadir", data,
+                       "--rpcport", str(server.server_port), "mine", ADDRESS]
+            result = subprocess.run([*command, "--blocks", "3"], cwd=data, capture_output=True, text=True, timeout=40)
+            assert result.returncode == 0, result.stderr
+            first, second, third, fourth, fifth = submitted
+            assert checked == [first, second, second, third, third, third, fourth, fifth]
+            assert result.stdout.splitlines() == [submitted[1], submitted[3], submitted[4]]
+            rejected = subprocess.run(command, cwd=data, capture_output=True, text=True, timeout=15)
+            assert rejected.returncode != 0 and "bad-cb-amount" in rejected.stderr and not rejected.stdout
+            assert len(submitted) == 6 and checked[-1] == fifth
+        finally:
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    package = Path(sys.argv[1]).resolve()
+    check_node(package)
+    check_package(package)
