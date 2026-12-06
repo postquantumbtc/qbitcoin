@@ -27,3 +27,16 @@ Start the upgraded Explorer with `--network chernobyl` against upgraded Core. It
 The organization node accepts peers over WebSocket through Cloudflare on port 443. Run the peer bridge on the local node's machine and add its loopback address to Core. A Chernobyl peer uses port 49338 on loopback, and a mainnet peer uses 19338. Verify the handshake in `getpeerinfo`. Explorer reports index synchronization separately on each chain. [Peer setup and transport](caprover.md#connect-a-peer-through-cloudflare)
 
 Both networks use SHA-256d, start at difficulty 1 and initially award 50 QBIT per block. A coinbase at height H can first be spent in a block at H+100. Genesis provides no spendable coins. The networks have independent balances. [Mining RPC](../src/rpc/mining.cpp) · [Coinbase maturity](../src/consensus/consensus.h)
+
+## Joining the reset Mainnet
+
+The reset kept the original genesis. The organization node rejects the retired branch starting at block 1, hash `00000000004a2220ec5cca695a73d43ecf2e7dc07d87d63fb5c47c7baaadb288`. A fresh node can follow the [public mining instructions](../README.md#connect-a-node-and-mine).
+
+On an existing Mainnet node, check `./qcli getblockhash 1`. If it returns the retired hash and you want to join the reset chain, run the following commands on that node. Invalidation removes the retired branch and its balances from the active chain and keeps the wallet files.
+
+```sh
+./qcli setnetworkactive false
+./qcli invalidateblock 00000000004a2220ec5cca695a73d43ecf2e7dc07d87d63fb5c47c7baaadb288
+```
+
+Configure the Mainnet bridge as described in the public mining instructions. If you previously set `networkactive=0` under `[main]`, remove that line. Restart the node to apply the configuration and compare its tip with the explorer.

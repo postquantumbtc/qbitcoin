@@ -9,7 +9,7 @@ Qbitcoin is a Bitcoin Core fork with its own genesis block. Each spendable outpu
 | Mainnet | `main` | `qbc1z…` | 9333 | 9332 |
 | Chernobyl testnet | `chernobyl` | `chernobyl1z…` | 49333 | 49332 |
 
-CapRover runs one Core node for the selected chain. The same source image serves either network with a dedicated volume. Operator PCs can mine using their own CPU and submit blocks over SSH. [CapRover deployment and remote mining](doc/caprover.md) · [Network operator guide](doc/qbitcoin-networks.md) · [Wallet and API integration](doc/qbitcoin-integration.md)
+Public miners connect their own Core node to the organization node through `qpeer`. Your PC gets work from its local node and sends newly mined blocks over the peer connection. [CapRover deployment](doc/caprover.md) · [Network operator guide](doc/qbitcoin-networks.md) · [Wallet and API integration](doc/qbitcoin-integration.md)
 
 ## Connect a node and mine
 
@@ -24,17 +24,27 @@ python -m pip install -r contrib/peer/requirements.txt
 ./qpeer
 ```
 
-**2. Connect your node in the second terminal.**
+**2. Connect your local Core node.** For a persistent connection, put this setting in the `[main]` section of `qbitcoin.conf`. Create the section if needed.
+
+```ini
+[main]
+connect=127.0.0.1:19338
+```
+
+The file lives in `~/Library/Application Support/Qbitcoin/` on macOS, `~/.qbitcoin/` on Linux, and `%LOCALAPPDATA%\Qbitcoin` on Windows (or `%APPDATA%\Qbitcoin` for an existing installation there). If you previously set `networkactive=0` under `[main]`, change it to `networkactive=1`.
+
+**While the public Mainnet is at block 0**, Core v0.1.3 also needs `bootstrapmining=1` in the same section to issue the first template when the genesis timestamp is over a day old. This setting can issue work offline, so check the peer connection before mining. Remove it and restart Core after the first block arrives. If your node holds the retired Mainnet history, see the [Mainnet reset instructions](doc/qbitcoin-networks.md#joining-the-reset-mainnet) before connecting.
+
+In the second terminal, stop an already-running local node with `./qcli stop` and wait for it to exit. Start Core with the new settings and check the peer and template.
 
 ```bash
 source .venv-peer/bin/activate
 ./qbit start
-./qcli addnode 127.0.0.1:19338 add
-./qcli getconnectioncount
-./qcli getblockchaininfo
+./qcli getpeerinfo
+./qcli getblocktemplate '{"rules":["segwit"]}'
 ```
 
-Run `addnode` once per node session. Wait for at least one connection and for `initialblockdownload` to read `false`.
+Wait until `getpeerinfo` shows `127.0.0.1:19338` with a negotiated `version` and a `pingtime`. The template's `previousblockhash` should match `data.node_hash` in the public Mainnet status. At genesis, the template has height 1 and `initialblockdownload` can still read `true`. [Mainnet status](https://explorer.postquantumbtc.org/api/v1/network)
 
 **3. Mine to your own receiving address.** Replace `YOUR_MAINNET_ADDRESS` with your `qbc1z…` address. The command prints the hash of an active-chain block and then exits. Use `--blocks N` to mine more.
 
@@ -42,9 +52,9 @@ Run `addnode` once per node session. Wait for at least one connection and for `i
 ./qbit mine YOUR_MAINNET_ADDRESS
 ```
 
-For Chernobyl, add `--network chernobyl` immediately after each launcher, use loopback port `49338` and supply your `chernobyl1z…` address.
+For Chernobyl, put `connect=127.0.0.1:49338` under `[chernobyl]`, add `--network chernobyl` immediately after each launcher and supply your `chernobyl1z…` address.
 
-In Windows PowerShell, create the environment with `py -3 -m venv .venv-peer` and activate it in each terminal with `.\.venv-peer\Scripts\Activate.ps1`. Use `python qpeer`, `python qcli` and `python qbit` with the same arguments.
+In Windows PowerShell, create the environment with `py -3 -m venv .venv-peer` and activate it in each terminal with `.\.venv-peer\Scripts\Activate.ps1`. Use `python qpeer`, `python qcli` and `python qbit` with the same arguments. To check the template, use `'{"rules":["segwit"]}' | python qcli -stdin getblocktemplate`.
 
 ## Build the CLI
 

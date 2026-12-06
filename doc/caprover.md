@@ -25,7 +25,7 @@ The Core release includes the bridge. Follow the two-terminal instructions from 
 
 The bridge shows the Cloudflare IP used for TLS. Run `./qcli getpeerinfo` on mainnet or `./qcli --network chernobyl getpeerinfo` on Chernobyl to see the local bridge endpoint. For reconnection after a node restart, add `addnode=127.0.0.1:19338` under `[main]` or `addnode=127.0.0.1:49338` under `[chernobyl]` in `qbitcoin.conf`.
 
-For the **first standalone mainnet node**, set `QBIT_BOOTSTRAP_MINING=1` if RPC miners will connect before any P2P peers. This allows Core to issue work without peers. The initial-sync exception applies only while genesis is the highest known header and block. Return the setting to `0` once a P2P peer is available. Chernobyl already serves templates without peers. Block validation and proof of work apply in both cases.
+On the first Mainnet server, `QBIT_BOOTSTRAP_MINING=1` allows Core to issue work before peers connect. It also permits the first template when the genesis timestamp is over a day old and both the best valid header and active tip are at height 0. Return the setting to `0` once the first block is active and a peer is connected. Each public miner gets templates from their own Core node. Its genesis configuration and peer checks are in the [public mining instructions](../README.md#connect-a-node-and-mine). Chernobyl already serves templates without peers.
 
 ## Deploy Core from a commit
 
