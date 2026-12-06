@@ -3,7 +3,7 @@ set -eu
 
 case "${QBIT_NETWORK:-}" in
     main) genesis=000000001ef6dd17b33c25c1cf163313ecdce3cc82e9ec2f6df9f6505eebf5cd ;;
-    aden) genesis=00000000ce19ddec44138d2b45c79c4c31a803ebda67dcc15cfaab1691ad0c68 ;;
+    aden) genesis=00000000eb71122364b7759ee99ee4063852d4fcbaf2227f4f13616a835bcb89 ;;
     *) echo "Set QBIT_NETWORK to main or aden." >&2; exit 64 ;;
 esac
 

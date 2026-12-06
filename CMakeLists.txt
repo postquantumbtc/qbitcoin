@@ -65,7 +65,7 @@ set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
 
 # Keep the upstream numeric RPC compatibility level independent of QBIT releases.
 project(QbitcoinCore
-  VERSION 1.0.1
+  VERSION 1.1.0
   DESCRIPTION "Qbitcoin Core"
   HOMEPAGE_URL "https://postquantumbtc.org/"
   LANGUAGES NONE

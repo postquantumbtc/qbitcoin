@@ -19,6 +19,8 @@ COIN = 100_000_000
 NETWORK_IDS = {"main": 0, "aden": 2}
 NETWORK_NAMES = {value: key for key, value in NETWORK_IDS.items()}
 FIELDS = struct.Struct("<BII4sQQQIIIIBB")
+ORIGINAL_ADEN = "f722270a37c38957c690c31ebb05c18e6c2defa0c09ddcf91c3a0877a8591869"
+RESERVE = 1_050_000 * COIN
 
 
 def sha(data):
@@ -38,22 +40,26 @@ def write_new(path, data):
         dest.write(data)
 
 
+def network_magic(net, admins, miner, reserve):
+    # Rotate the P2P identity for the replacement Aden even when its operators keep their keys.
+    prefix = b"Qbitcoin/P2P/v1\x00" if net == 0 or not any(reserve) else b"Qbitcoin/AdenReserve/P2P/v1\x00" + reserve
+    return sha(prefix + bytes([net]) + b"".join(admins) + miner)[:4]
+
+
 def prepare(args):
     net = NETWORK_IDS[args.network]
     admins = [public_key(p) for p in args.admins]
     miner = public_key(args.miner)
-    if (net == 0) != bool(args.reserve):
-        raise ValueError("Mainnet requires a reserve key and Aden has no reserve allocation")
-    reserve = public_key(args.reserve) if args.reserve else None
-    all_keys = [*admins, miner] + ([reserve] if reserve else [])
+    reserve = public_key(args.reserve)
+    all_keys = [*admins, miner, reserve]
     if len(set(all_keys)) != len(all_keys):
         raise ValueError("Every role requires a distinct public key")
-    allocation = (1_050_000 if net == 0 else 0) * COIN
-    magic = sha(b"Qbitcoin/P2P/v1\x00" + bytes([net]) + b"".join(admins) + miner)[:4]
+    allocation = RESERVE
+    magic = network_magic(net, admins, miner, sha(reserve))
     fields = FIELDS.pack(net, args.time, int(args.bits, 16), magic, allocation,
                          21_000_000 * COIN - allocation, 50 * COIN, 210000,
                          600, 14 * 86400, 100, 2, 3)
-    record = DOMAIN + fields + b"".join(admins) + b"\x01" + miner + (sha(reserve) if reserve else bytes(32))
+    record = DOMAIN + fields + b"".join(admins) + b"\x01" + miner + sha(reserve)
     inspect(record, args.regtest)
     write_new(args.out, record)
 
@@ -64,7 +70,7 @@ def inspect(record, regtest=False):
     net, timestamp, bits, magic, allocation, budget, reward, halving, spacing, timespan, maturity, threshold, count = FIELDS.unpack_from(record, len(DOMAIN))
     if net not in NETWORK_NAMES:
         raise ValueError("Unknown genesis network")
-    expected_allocation = (1_050_000 if net == 0 else 0) * COIN
+    expected_allocation = 0 if net == 2 and sha(record).hex() == ORIGINAL_ADEN else RESERVE
     if (allocation, budget, reward, halving, spacing, timespan, maturity, threshold, count) != (
             expected_allocation, 21_000_000 * COIN - expected_allocation, 50 * COIN,
             210000, 600, 14 * 86400, 100, 2, 3):
@@ -76,9 +82,9 @@ def inspect(record, regtest=False):
         raise ValueError("Expected one initial miner")
     miner = record[offset+1:offset+1+KEY_SIZE]
     reserve = record[-32:]
-    if (net == 0) != (reserve != bytes(32)) or len(set([*admins, miner])) != 4:
+    if bool(allocation) != any(reserve) or len(set([*admins, miner])) != 4 or reserve in {sha(k) for k in [*admins, miner]}:
         raise ValueError("Invalid genesis key roles")
-    if magic != sha(b"Qbitcoin/P2P/v1\x00" + bytes([net]) + b"".join(admins) + miner)[:4]:
+    if magic != network_magic(net, admins, miner, reserve):
         raise ValueError("Invalid P2P network identifier")
     if bits != (0x207fffff if regtest else 0x1c1fffe0 if net == 0 else 0x1d00ffff):
         raise ValueError("Invalid genesis difficulty")
@@ -90,6 +96,25 @@ def inspect(record, regtest=False):
                    admin_key_ids=[sha(k).hex() for k in admins], initial_miner_key_id=sha(miner).hex(),
                    reserve_script=("5220" + reserve.hex()) if allocation else None)
     return summary, admins
+
+
+def prepare_aden_replacement(args):
+    original = args.original.read_bytes()
+    if sha(original).hex() != ORIGINAL_ADEN:
+        raise ValueError("Expected the published original Aden manifest")
+    info, admins = inspect(original)
+    offset = len(DOMAIN) + FIELDS.size + 3 * KEY_SIZE + 1
+    miner = original[offset:offset + KEY_SIZE]
+    reserve = sha(public_key(args.reserve))
+    fields = list(FIELDS.unpack_from(original, len(DOMAIN)))
+    fields[1] = args.time
+    fields[3] = network_magic(NETWORK_IDS["aden"], admins, miner, reserve)
+    fields[4:6] = RESERVE, 21_000_000 * COIN - RESERVE
+    record = DOMAIN + FIELDS.pack(*fields) + b"".join(admins) + b"\x01" + miner + reserve
+    updated, _ = inspect(record)
+    if updated["p2p_magic"] == info["p2p_magic"]:
+        raise ValueError("The replacement Aden needs a distinct P2P network identifier")
+    write_new(args.out, record)
 
 
 def verified_signer(record, signature, tmp, regtest=False):
@@ -117,9 +142,14 @@ def main():
     make.add_argument("--bits", required=True)
     make.add_argument("--admins", nargs=3, type=Path, required=True)
     make.add_argument("--miner", type=Path, required=True)
-    make.add_argument("--reserve", type=Path)
+    make.add_argument("--reserve", type=Path, required=True, help="Project reserve ML-DSA-87 public key")
     make.add_argument("--out", type=Path, required=True)
     make.add_argument("--regtest", action="store_true", help="Use the regression-test difficulty")
+    replacement = cmds.add_parser("prepare-aden-reserve", help="Retain the published Aden administrators and initial miner")
+    replacement.add_argument("original", type=Path)
+    replacement.add_argument("--reserve", type=Path, required=True)
+    replacement.add_argument("--time", type=int, required=True)
+    replacement.add_argument("--out", type=Path, required=True)
     for name in ("inspect", "sign", "verify"):
         cmd = cmds.add_parser(name)
         cmd.add_argument("record", type=Path)
@@ -130,6 +160,8 @@ def main():
         if name == "verify":
             cmd.add_argument("signatures", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.command == "prepare-aden-reserve":
+        return prepare_aden_replacement(args)
     if args.command == "prepare":
         prepare(args)
         return

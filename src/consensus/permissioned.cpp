@@ -51,7 +51,7 @@ void InstallGenesis(Consensus::Params& params, CBlock& block, MessageStartChars&
           >> halving >> spacing >> timespan >> maturity >> threshold >> administrators;
     if (net != network || (net != 0 && net != 2) || threshold != 2 || administrators != 3 ||
         base_reward != 50 * COIN || halving != 210000 || spacing != 600 || timespan != 14 * 86400 ||
-        maturity != COINBASE_MATURITY || allocation != (net == 0 ? 1'050'000 * COIN : 0) ||
+        maturity != COINBASE_MATURITY || allocation != 1'050'000 * COIN ||
         budget != MAX_MONEY - allocation) fail();
     auto rules = std::make_shared<Rules>();
     mldsa87::PubKey miner;

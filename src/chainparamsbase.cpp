@@ -67,7 +67,7 @@ std::unique_ptr<CBaseChainParams> CreateBaseChainParams(const ArgsManager& args,
     case ChainType::TESTNET:
         return std::make_unique<CBaseChainParams>("testnet3", 19332);
     case ChainType::TESTNET4:
-        return std::make_unique<CBaseChainParams>("aden", 49332);
+        return std::make_unique<CBaseChainParams>("aden-v2", 49332);
     case ChainType::SIGNET:
         return std::make_unique<CBaseChainParams>(GetSignetDataDir(args), 39332);
     case ChainType::REGTEST:

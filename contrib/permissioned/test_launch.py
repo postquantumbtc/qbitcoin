@@ -114,7 +114,7 @@ def check(net, directory, bins):
     admins, miner, new_miner, reserve = keys[:3],keys[3],keys[4],keys[5]
     record_file = directory/"genesis.manifest"
     genesis.prepare(SimpleNamespace(network=net,time=int(time.time()),bits="207fffff",admins=[p for _,p in admins],
-        miner=miner[1],reserve=reserve[1] if net=="main" else None,out=record_file,regtest=True))
+        miner=miner[1],reserve=reserve[1],out=record_file,regtest=True))
     record = record_file.read_bytes()
     signatures = [admin.sign(genesis.sha(record)) for admin,_ in admins[:2]]
     try:
@@ -135,11 +135,10 @@ def check(net, directory, bins):
         node.rpc("addnode",f"127.0.0.1:{peer.port}","onetry")
         assert node.rpc("getblockhash",0) == data["hash"]
         template = node.template()
-        assert template["coinbasevalue"] == (1_050_000 if net=="main" else 50)*genesis.COIN
-        assert template.get("reserve_script") == (payout if net=="main" else None)
-        if net == "main":
-            wrong = node.candidate(miner[0], other)[1]
-            assert node.rpc("submitblock",wrong) == "bad-reserve-allocation"
+        assert template["coinbasevalue"] == 1_050_000 * genesis.COIN
+        assert template["reserve_script"] == payout
+        wrong = node.candidate(miner[0], other)[1]
+        assert node.rpc("submitblock",wrong) == "bad-reserve-allocation"
         wrong = node.candidate(new_miner[0],payout)[1]
         assert node.rpc("submitblock",wrong) == "bad-miner-unauthorized"
         unsigned, valid = node.candidate(miner[0],payout)
@@ -187,9 +186,8 @@ def check(net, directory, bins):
         launcher["mine"](args,network,bins,["-regtest",f"-datadir={node.path}",f"-rpcport={node.rpcport}"])
         assert node.template()["registry_sequence"] == 2
         assert node.rpc("submitblock",node.candidate(new_miner[0],other)[1]) == "bad-miner-unauthorized"
-        if net == "main":
-            check_reserve_spend(node, miner[0], reserve[0], address, other)
-            print("main: reserve spend confirmed at height 101", flush=True)
+        check_reserve_spend(node, miner[0], reserve[0], address, other)
+        print(f"{net}: reserve spend confirmed at height 101", flush=True)
         print(f"{net}: signed genesis, allocations, producer proof, P2P, grant, revoke, reorg and restart passed",flush=True)
     finally:
         peer.stop()

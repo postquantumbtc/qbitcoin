@@ -131,7 +131,7 @@ For Aden, use `./qbit --network aden mine YOUR_ADEN_ADDRESS --miner-key miner.pr
 
 ## Project reserve and miner registration
 
-Mainnet block 1 pays **1,050,000 QBIT** to the project reserve, within the **21,000,000 QBIT** supply cap. The reserve can first be spent in block 101. Ordinary mining rewards start at 50 QBIT in block 2. Aden starts with 50 test QBIT in block 1. [Issuance and maturity](https://github.com/postquantumbtc/qbitcoin/blob/main/doc/qbitcoin-networks.md#starting-from-genesis)
+Mainnet and Aden each pay **1,050,000 QBIT** in block 1 to the project reserve, within the **21,000,000 QBIT** supply cap. The reserve can first be spent in block 101. Ordinary mining rewards start at 50 QBIT in block 2. Aden uses its own reserve address and the same coinbase maturity. [Issuance and maturity](https://github.com/postquantumbtc/qbitcoin/blob/main/doc/qbitcoin-networks.md#starting-from-genesis)
 
 To register a miner, generate its key pair on the miner’s own device. Keep `miner.private.pem` there and share `miner.public.pem` with the administrators.
 

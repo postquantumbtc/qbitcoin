@@ -49,7 +49,7 @@ For mainnet use a separately backed-up wallet, `--network main`, and the recipie
 
 ## Core JSON-RPC and the Explorer API
 
-Core accepts authenticated JSON-RPC over HTTP POST on loopback. For example, send `{"jsonrpc":"2.0","id":1,"method":"getblockhash","params":[0]}` to `http://127.0.0.1:49332/` using HTTP Basic authentication from the Aden node’s `aden/.cookie`. Wallet-specific calls use `/wallet/<URL-encoded-wallet-name>`. The cookie rotates when Core restarts. Keep it on the backend. Core reports payments in decimal QBIT. Use exact decimal or integer arithmetic.
+Core accepts authenticated JSON-RPC over HTTP POST on loopback. For example, send `{"jsonrpc":"2.0","id":1,"method":"getblockhash","params":[0]}` to `http://127.0.0.1:49332/` using HTTP Basic authentication from the Aden node’s `aden-v2/.cookie`. Wallet-specific calls use `/wallet/<URL-encoded-wallet-name>`. The cookie rotates when Core restarts. Keep it on the backend. Core reports payments in decimal QBIT. Use exact decimal or integer arithmetic.
 
 The Explorer serves read-only JSON through HTTP GET. An Aden client can use these requests without a Core cookie.
 
