@@ -175,7 +175,7 @@ bool CheckHeaderProofOfWork(const CBlockHeader& header, const Consensus::Params&
     if (!params.ponw) {
         return !header.ponw_proof && CheckProofOfWork(id, header.nBits, params);
     }
-    // InstallGenesis already verified this exact base header against its signed SHA-256d target.
+    // Chain initialization checks the pinned genesis header against its SHA-256d target.
     if (id == params.hashGenesisBlock) return !header.ponw_proof;
     if (!header.ponw_proof) return false;
     const auto& proof{*header.ponw_proof};
