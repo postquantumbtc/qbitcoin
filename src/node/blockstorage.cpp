@@ -144,7 +144,6 @@ bool BlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, s
                 pindexNew->nNonce         = diskindex.nNonce;
                 pindexNew->ponw_proof     = std::move(diskindex.ponw_proof);
                 pindexNew->nStatus        = diskindex.nStatus;
-                pindexNew->miner_registry = diskindex.miner_registry;
                 pindexNew->nTx            = diskindex.nTx;
 
                 // An index cursor can visit a child before its parent is populated.
@@ -486,9 +485,6 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             return false;
         }
         previous_index = pindex;
-        if (GetConsensus().miner_rules && !pindex->miner_registry) {
-            pindex->miner_registry = pindex->pprev ? pindex->pprev->miner_registry : GetConsensus().miner_rules->initial;
-        }
         pindex->nChainWork = (pindex->pprev ? pindex->pprev->nChainWork : 0) + GetBlockProof(*pindex);
         pindex->nTimeMax = (pindex->pprev ? std::max(pindex->pprev->nTimeMax, pindex->nTime) : pindex->nTime);
 

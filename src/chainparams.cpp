@@ -4,8 +4,6 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <chainparams.h>
-#include <univalue.h>
-#include <util/readwritefile.h>
 
 #include <chainparamsbase.h>
 #include <common/args.h>
@@ -124,16 +122,6 @@ void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& opti
         const auto value = ToIntegral<uint32_t>(*bits, 16);
         if (!options.ponw || bits->size() != 8 || !value) throw std::runtime_error("Use -regtestponwbits with -regtestponw and eight hexadecimal digits");
         options.ponw_bits = *value;
-    }
-    if (args.IsArgSet("-regtestlaunch")) {
-        const auto [ok, text] = ReadBinaryFile(args.GetPathArg("-regtestlaunch"), 64 * 1024);
-        UniValue data;
-        if (!ok || text.size() > 64 * 1024 || !data.read(text)) throw std::runtime_error("Invalid regtest launch file");
-        const int network = data["network_id"].getInt<int>();
-        if (network != 0 && network != 2) throw std::runtime_error("Invalid regtest launch network");
-        options.signed_genesis.emplace(CChainParams::RegTestOptions::SignedGenesis{
-            data["record"].get_str(), data["approvals"].get_str(), data["hash"].get_str(),
-            data["extra_nonce"].getInt<uint32_t>(), data["nonce"].getInt<uint32_t>(), uint8_t(network)});
     }
     if (auto value = args.GetBoolArg("-fastprune")) options.fastprune = *value;
     if (HasTestOption(args, "bip94")) options.enforce_bip94 = true;

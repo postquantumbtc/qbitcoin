@@ -24,6 +24,7 @@ inline constexpr CAmount COIN{100'000'000};
  * for the creation of coins out of thin air modification could lead to a fork.
  * */
 inline constexpr CAmount MAX_MONEY{21'000'000 * COIN};
+inline constexpr CAmount PROJECT_RESERVE_AMOUNT{1'050'000 * COIN};
 inline bool MoneyRange(const CAmount& nValue) { return (nValue >= 0 && nValue <= MAX_MONEY); }
 
 #endif // BITCOIN_CONSENSUS_AMOUNT_H

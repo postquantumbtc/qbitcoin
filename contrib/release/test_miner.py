@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 
-GENESIS = "000169bc2b6d32eb55db89c448eca396fa8627e225c129345210d9339b3287cf"
+GENESIS = "00004ab8e6840c366d7133e7ae63108fdc0e4509bb291567c6a660d8597e987b"
 PROGRAM = "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
 ADDRESS = "qbc1zj8wr38865q28pdlkdmhytf9wjqndz4yp0365ml3z9x9nlgjpllxsf76jqg"
 TARGET = "7fffff" + "00" * 29
@@ -49,9 +49,9 @@ def check_public_genesis(package, net, identity, reserve):
         try:
             subprocess.run([*node, "start"], cwd=data, check=True, timeout=70)
             assert subprocess.check_output([*cli, "getblockhash", "0"], cwd=data, text=True).strip() == identity.genesis
-            rules = json.dumps({"rules": ["segwit", "signedpow", "ponw-v1"]})
+            rules = json.dumps({"rules": ["segwit", "ponw-v1"]})
             template = json.loads(subprocess.check_output([*cli, "getblocktemplate", rules], cwd=data, text=True))
-            assert not template["mining_approval_required"] and {"!signedpow", "!ponw-v1"} <= set(template["rules"])
+            assert {r for r in template["rules"] if r.startswith("!")} == {"!segwit", "!ponw-v1"}
             assert template["ponw_genesis"] == identity.genesis and template["bits"] == "1f01df65"
             assert template["height"] == 1 and template["coinbasevalue"] == 1050000 * 100000000
             assert template["reserve_script"] == "5220" + reserve
@@ -119,8 +119,8 @@ def check_package(package):
     with HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as data:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            (Path(data) / "main-ponw").mkdir()
-            (Path(data) / "main-ponw" / ".cookie").write_text("operator:test")
+            (Path(data) / "main-ponw-v1").mkdir()
+            (Path(data) / "main-ponw-v1" / ".cookie").write_text("operator:test")
             command = [sys.executable, "-I", str(package / "qbit"), "--datadir", data,
                        "--rpcport", str(server.server_port), "mine", ADDRESS]
             result = subprocess.run([*command, "--blocks", "3"], cwd=data, capture_output=True, text=True, timeout=40)

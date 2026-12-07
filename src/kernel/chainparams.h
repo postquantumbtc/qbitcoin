@@ -158,13 +158,7 @@ public:
      * RegTestOptions holds configurations for creating a regtest CChainParams.
      */
     struct RegTestOptions {
-        struct SignedGenesis {
-            std::string record, approvals, hash;
-            uint32_t extra_nonce, nonce;
-            uint8_t network;
-        };
         DeploymentOptions dep_opts{};
-        std::optional<SignedGenesis> signed_genesis;
         bool ponw{false};
         uint32_t ponw_bits{0x207fffff};
         bool fastprune{false};

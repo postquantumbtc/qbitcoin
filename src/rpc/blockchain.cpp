@@ -235,7 +235,7 @@ UniValue coinbaseTxToJSON(const CTransaction& coinbase_tx)
     coinbase_tx_obj.pushKV("coinbase", HexStr(vin_0.scriptSig));
     const auto& witness_stack{vin_0.scriptWitness};
     if (!witness_stack.empty()) {
-        // Full transaction JSON includes the producer proof after this reserved value.
+        CHECK_NONFATAL(witness_stack.size() == 1);
         coinbase_tx_obj.pushKV("witness", HexStr(witness_stack[0]));
     }
     return coinbase_tx_obj;
@@ -782,7 +782,7 @@ static std::vector<RPCResult> GetBlockFields(RPCResult tx_result, std::optional<
             {RPCResult::Type::NUM, "locktime", "The coinbase transaction's locktime (nLockTime)"},
             {RPCResult::Type::NUM, "sequence", "The coinbase input's sequence number (nSequence)"},
             {RPCResult::Type::STR_HEX, "coinbase", "The coinbase input's script"},
-            {RPCResult::Type::STR_HEX, "witness", /*optional=*/true, "The coinbase input's witness reserved value, if present"},
+            {RPCResult::Type::STR_HEX, "witness", /*optional=*/true, "The coinbase input's first (and only) witness stack element, if present"},
         }},
         {RPCResult::Type::NUM, "height", "The block height or index"},
         {RPCResult::Type::NUM, "version", "The block version"},

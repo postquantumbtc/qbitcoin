@@ -16,8 +16,7 @@
 
 void SetupChainParamsBaseOptions(ArgsManager& argsman)
 {
-    argsman.AddArg("-regtestlaunch=<file>", "Use a signed genesis fixture on regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
-    argsman.AddArg("-regtestponw", "Require PoNW v1 after genesis on a signed regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+    argsman.AddArg("-regtestponw", "Require PoNW v1 after genesis on a private regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-regtestponwbits=<hex>", "Initial and easiest compact target on PoNW regtest (default: 207fffff).", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-chain=<chain>", "Use the chain <chain> (default: main). Allowed values: " LIST_CHAIN_NAMES, ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
     argsman.AddArg("-regtest", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
@@ -65,15 +64,15 @@ std::unique_ptr<CBaseChainParams> CreateBaseChainParams(const ArgsManager& args,
 {
     switch (chain) {
     case ChainType::MAIN:
-        return std::make_unique<CBaseChainParams>("main-ponw", 9332);
+        return std::make_unique<CBaseChainParams>("main-ponw-v1", 9332);
     case ChainType::TESTNET:
         return std::make_unique<CBaseChainParams>("testnet3", 19332);
     case ChainType::TESTNET4:
-        return std::make_unique<CBaseChainParams>("aden-ponw", 49332);
+        return std::make_unique<CBaseChainParams>("aden-ponw-v1", 49332);
     case ChainType::SIGNET:
         return std::make_unique<CBaseChainParams>(GetSignetDataDir(args), 39332);
     case ChainType::REGTEST:
-        return std::make_unique<CBaseChainParams>("regtest", 19443);
+        return std::make_unique<CBaseChainParams>(args.GetBoolArg("-regtestponw", false) ? "regtest-ponw" : "regtest", 19443);
     }
     AssertUnreachable();
 }

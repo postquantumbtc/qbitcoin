@@ -7,7 +7,6 @@
 #define BITCOIN_CHAIN_H
 
 #include <arith_uint256.h>
-#include <consensus/permissioned.h>
 #include <consensus/params.h>
 #include <flatfile.h>
 #include <kernel/cs_main.h>
@@ -73,7 +72,6 @@ enum BlockStatus : uint32_t {
     BLOCK_VALID_MASK         =   BLOCK_VALID_RESERVED | BLOCK_VALID_TREE | BLOCK_VALID_TRANSACTIONS |
                                  BLOCK_VALID_CHAIN | BLOCK_VALID_SCRIPTS,
 
-    BLOCK_MINER_UPDATE       =  512, //!< disk index stores the authorized set after a governance change
     BLOCK_HAVE_DATA          =    8, //!< full block available in blk*.dat
     BLOCK_HAVE_UNDO          =   16, //!< undo data available in rev*.dat
     BLOCK_HAVE_MASK          =   BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO,
@@ -137,7 +135,6 @@ public:
     //! @sa NeedsRedownload
     //! @sa ActivateSnapshot
     uint32_t nStatus GUARDED_BY(::cs_main){0};
-    std::shared_ptr<const permissioned::Registry> miner_registry GUARDED_BY(::cs_main);
 
     //! block header
     int32_t nVersion{0};
@@ -363,7 +360,6 @@ public:
         READWRITE(obj.nTime);
         if constexpr (ser_action.ForRead()) ponw::ReadWork(s, obj);
         else ponw::WriteWork(s, obj);
-        if (obj.nStatus & BLOCK_MINER_UPDATE) READWRITE(obj.miner_registry);
     }
 
     uint256 ConstructBlockHash() const

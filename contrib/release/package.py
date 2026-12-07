@@ -53,7 +53,6 @@ def main():
             (package/"doc").mkdir(exist_ok=True)
             shutil.copy2(ROOT / "doc" / name_in_doc, package / "doc" / name_in_doc)
         shutil.copytree(ROOT/"contrib/peer", package/"contrib/peer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        shutil.copytree(ROOT/"contrib/permissioned", package/"contrib/permissioned", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         if args.platform == "macos-arm64":
             worker = package / "contrib" / "ponw"
             worker.mkdir()

@@ -13,9 +13,7 @@
 #include <consensus/params.h>
 #include <crypto/hex_base.h>
 #include <kernel/messagestartchars.h>
-#include <kernel/permissioned_genesis.h>
 #include <kernel/signet.h>
-#include <ponw/verify.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
@@ -45,31 +43,8 @@ static void SetNeuralWork(Consensus::Params& params, MessageStartChars& magic, u
     params.fPowAllowMinDifficultyBlocks = false;
     params.fPowNoRetargeting = false;
     params.enforce_BIP94 = false;
-    const auto id{(TaggedHash("Qbitcoin/PoNW/open/v1/network") << params.hashGenesisBlock << bits).GetSHA256()};
+    const auto id{(TaggedHash("Qbitcoin/PoNW/v1/network") << params.hashGenesisBlock << bits).GetSHA256()};
     std::copy_n(id.begin(), magic.size(), magic.begin());
-}
-
-static void InstallPublicNeuralGenesis(Consensus::Params& params, CBlock& genesis, MessageStartChars& magic,
-                                       const permissioned::SealedGenesis& certificate, uint8_t network,
-                                       uint32_t nonce, const uint256& expected)
-{
-    // Verify the original certificate before using its reserve and administrator keys.
-    permissioned::InstallGenesis(params, genesis, magic, certificate, network, false, true);
-    const auto previous{params.hashGenesisBlock};
-    CMutableTransaction tx{*genesis.vtx.front()};
-    constexpr std::string_view domain{"Qbitcoin/PoNW/open/v1"};
-    tx.vin[0].scriptSig << std::as_bytes(std::span{domain}) << std::span{previous};
-    genesis.vtx.front() = MakeTransactionRef(std::move(tx));
-    genesis.hashMerkleRoot = BlockMerkleRoot(genesis);
-    genesis.nVersion = 2;
-    genesis.nTime = 1796659200;
-    genesis.nBits = 0x1f01df65;
-    genesis.nNonce = nonce;
-    params.hashGenesisBlock = genesis.GetHash();
-    SetNeuralWork(params, magic, genesis.nBits);
-    if (params.hashGenesisBlock != expected || !CheckProofOfWorkImpl(expected, genesis.nBits, params)) {
-        throw std::runtime_error("Invalid public PoNW genesis");
-    }
 }
 
 static CBlock CreateGenesisBlock(const char* pszTimestamp, const CScript& genesisOutputScript, uint32_t nTime, uint32_t nNonce, uint32_t nBits, int32_t nVersion, const CAmount& genesisReward)
@@ -91,6 +66,20 @@ static CBlock CreateGenesisBlock(const char* pszTimestamp, const CScript& genesi
     genesis.hashPrevBlock.SetNull();
     genesis.hashMerkleRoot = BlockMerkleRoot(genesis);
     return genesis;
+}
+
+static void InstallNeuralGenesis(Consensus::Params& params, CBlock& genesis, MessageStartChars& magic,
+                                 const char* timestamp, std::string_view reserve, uint32_t bits,
+                                 uint32_t nonce, const uint256& expected)
+{
+    const auto commitment{ParseHex(reserve)};
+    params.project_reserve_script = CScript() << OP_2 << commitment;
+    genesis = CreateGenesisBlock(timestamp, CScript() << OP_RETURN << commitment, 1796659200, nonce, bits, 1, 0);
+    params.hashGenesisBlock = genesis.GetHash();
+    SetNeuralWork(params, magic, bits);
+    if (params.hashGenesisBlock != expected || !CheckProofOfWorkImpl(expected, bits, params)) {
+        throw std::runtime_error("Invalid PoNW genesis");
+    }
 }
 
 /** The genesis reward is provably unspendable on every Qbitcoin network. */
@@ -174,8 +163,9 @@ public:
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        InstallPublicNeuralGenesis(consensus, genesis, pchMessageStart, permissioned::MAIN_GENESIS, 0, 4305,
-            uint256{"000169bc2b6d32eb55db89c448eca396fa8627e225c129345210d9339b3287cf"});
+        InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Mainnet PoNW v1",
+            "2d59339586cb4fb8b9dda08a6da66d718d0d8ca86a5f1708c9f0b37bba301bff", 0x1f01df65, 15055,
+            uint256{"00004ab8e6840c366d7133e7ae63108fdc0e4509bb291567c6a660d8597e987b"});
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,0);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,5);
@@ -308,8 +298,9 @@ public:
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        InstallPublicNeuralGenesis(consensus, genesis, pchMessageStart, permissioned::ADEN_GENESIS, 2, 6101,
-            uint256{"00016e5b9de133f5124d599d9e394cdd2999858249219d88664481649f459870"});
+        InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Aden PoNW v1",
+            "1f097b15d6af4a23284e60493ece10402d0c17b5dc14a2753b20994ba1bc26c2", 0x1f01df65, 62440,
+            uint256{"0000f5cc13cce0e1e4151a3b6b3d147d82719c0ddce6b8eed45fa375726e70dd"});
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,111);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,196);
@@ -453,13 +444,10 @@ public:
         consensus.hashGenesisBlock = genesis.GetHash();
         assert(consensus.hashGenesisBlock == uint256{"4a727c5d8126acad7cb4ac4dc93ca477aa6801f3bdc65feb9c4e0fd76a0eb1e7"});
         assert(genesis.hashMerkleRoot == uint256{"3dec136601e3c7a68fcf1282e9f0aec15350d82b2b7ccbd76d5e732fe795ab50"});
-        if (opts.signed_genesis) {
-            const auto& input = *opts.signed_genesis;
-            permissioned::InstallGenesis(consensus, genesis, pchMessageStart,
-                {input.record, input.approvals, input.hash, input.extra_nonce, input.nonce}, input.network, true, opts.ponw);
-        }
         if (opts.ponw) {
-            if (!opts.signed_genesis) throw std::runtime_error("PoNW regtest requires -regtestlaunch");
+            InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Regtest PoNW v1",
+                "1111111111111111111111111111111111111111111111111111111111111111", 0x207fffff, 1,
+                uint256{"195711a051b6d1d03754e04f6fa08968e9c196555034dab2648d3a5a75099cee"});
             const auto limit{DeriveTarget(opts.ponw_bits, consensus.powLimit)};
             if (!limit || limit->GetCompact() != opts.ponw_bits) throw std::runtime_error("Invalid PoNW regtest compact target");
             SetNeuralWork(consensus, pchMessageStart, opts.ponw_bits);
@@ -525,9 +513,9 @@ std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
 
 std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
 {
-    const MessageStartChars mainnet_msg{0xc2, 0xa3, 0xb4, 0xeb};
+    static const auto mainnet_msg = CChainParams::Main()->MessageStart();
     const auto testnet_msg = CChainParams::TestNet()->MessageStart();
-    const MessageStartChars testnet4_msg{0x31, 0xc8, 0x72, 0x5e};
+    static const auto testnet4_msg = CChainParams::TestNet4()->MessageStart();
     const auto regtest_msg = CChainParams::RegTest()->MessageStart();
     const auto signet_msg = CChainParams::SigNet()->MessageStart();
 

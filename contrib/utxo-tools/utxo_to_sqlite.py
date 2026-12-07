@@ -23,6 +23,9 @@ import time
 UTXO_DUMP_MAGIC = b'utxo\xff'
 UTXO_DUMP_VERSION = 2
 NET_MAGIC_BYTES = {
+    bytes.fromhex("95a29d51"): "Qbitcoin Mainnet",
+    bytes.fromhex("8a016449"): "Aden",
+    bytes.fromhex("106d653e"): "PoNW regtest",
     b"\xf9\xbe\xb4\xd9": "Mainnet",
     b"\x0a\x03\xcf\x40": "Signet",
     b"\x0b\x11\x09\x07": "Testnet3",

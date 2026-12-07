@@ -2,19 +2,74 @@
 import argparse
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
+from hashlib import sha256
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "contrib" / "permissioned"))
-import genesis
-import producer
-import seal
-from test_launch import Node, keypair, wait_tip
+GBT_RULES = '{"rules":["segwit","ponw-v1"]}'
+
+
+def freeport():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Node:
+    def __init__(self, bins, path):
+        self.bins = bins
+        self.path = path
+        self.path.mkdir()
+        self.port = freeport()
+        self.rpcport = freeport()
+        self.process = None
+        self.args = ["-regtest", "-regtestponw", f"-datadir={path}", f"-rpcport={self.rpcport}"]
+
+    def start(self, *extra):
+        self.process = subprocess.Popen([
+            self.bins / "qbitd", *self.args, f"-port={self.port}", "-bind=127.0.0.1",
+            "-discover=0", "-dnsseed=0", "-fixedseeds=0", "-bootstrapmining=1",
+            "-txindex=1", "-printtoconsole=0", *extra,
+        ])
+        for _ in range(150):
+            if self.process.poll() is not None:
+                raise RuntimeError("Regtest node exited during startup")
+            try:
+                self.rpc("getblockcount")
+                return
+            except subprocess.CalledProcessError:
+                time.sleep(0.1)
+        raise RuntimeError("Regtest RPC did not start")
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=30)
+
+    def rpc(self, method, *params):
+        return subprocess.run(
+            [self.bins / "qbit-cli", *self.args, "-rpcclienttimeout=10", "-stdin", method],
+            input="".join(f"{arg}\n" for arg in params), capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+
+def wait_tip(node, expected):
+    for _ in range(120):
+        if node.rpc("getbestblockhash") == expected:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("The peer did not reach the expected block")
+
+
+def block_id(block):
+    wire = bytes.fromhex(block[:168])
+    canonical = wire[:72] + wire[76:84]
+    return sha256(sha256(canonical).digest()).digest()[::-1].hex()
 
 
 def expect_rpc_error(node, text, method, *args):
@@ -26,47 +81,41 @@ def expect_rpc_error(node, text, method, *args):
     raise AssertionError(f"{method} accepted invalid input")
 
 
-def make_launch(directory, bins):
-    keys = [keypair(directory, n) for n in ("a", "b", "c", "miner", "reserve")]
-    admins, miner, reserve = keys[:3], keys[3], keys[4]
-    manifest = directory / "genesis.manifest"
-    genesis.prepare(SimpleNamespace(network="main", time=int(time.time()), bits="207fffff",
-                                    admins=[p for _, p in admins], miner=miner[1], reserve=reserve[1],
-                                    out=manifest, regtest=True))
-    record = manifest.read_bytes()
-    launch = seal.solve(record, [s.sign(genesis.sha(record)) for s, _ in admins[:2]],
-                        bins / "qbit-util", True)
-    return launch, miner, reserve
-
-
 def check(directory, bins, replay):
-    fixture = directory / "launch.json"
-    if replay:
-        launch = json.loads((replay / "launch.json").read_text())
-    else:
-        launch, _, reserve = make_launch(directory, bins)
-    fixture.write_text(json.dumps(launch))
-    node, peer = (Node(bins, directory / name, fixture) for name in ("miner-node", "cpu-node"))
+    node, peer = (Node(bins, directory / name) for name in ("miner-node", "cpu-node"))
     try:
-        node.start("-regtestponw", "-txindex=1")
-        peer.start("-regtestponw", "-txindex=1")
-        expect_rpc_error(node, "ponw-v1", "getblocktemplate", '{"rules":["segwit","permissionedpow"]}')
+        node.start()
+        peer.start()
+        expect_rpc_error(node, "ponw-v1", "getblocktemplate", '{"rules":["segwit"]}')
+        genesis = node.rpc("getblockhash", 0)
+        template = json.loads(node.rpc("getblocktemplate", GBT_RULES))
+        assert template["reserve_script"] == "5220" + "11" * 32
+        assert template["coinbasevalue"] == 1_050_000 * 100_000_000
+        assert template["transactions"] == []
+        assert {r for r in template["rules"] if r.startswith("!")} == {"!segwit", "!ponw-v1"}
+        wrong = dict(template)
+        del wrong["reserve_script"]
+        candidate = subprocess.check_output(
+            [bins / "qbit-util", "prepareponwblock", "5220" + "22" * 32],
+            input=json.dumps(wrong), text=True,
+        ).strip()
+        assert node.rpc("getblocktemplate", json.dumps({"mode": "proposal", "data": candidate})) == "bad-reserve-allocation"
         mine_seconds = None
         if replay:
             block = (replay / "block.hex").read_text().strip()
-            tip = producer.block_id_bytes(block)[::-1].hex()
+            tip = block_id(block)
             assert node.rpc("submitblock", block) == ""
         else:
-            desc = json.loads(node.rpc("getdescriptorinfo", f"mldsa87({genesis.sha(reserve[0].public).hex()})"))
+            desc = json.loads(node.rpc("getdescriptorinfo", "mldsa87(" + "22" * 32 + ")"))
             address, = json.loads(node.rpc("deriveaddresses", desc["descriptor"]))
-            cmd = [sys.executable, ROOT / "qbit", "--network", "regtest", "--regtestlaunch", fixture,
+            cmd = [sys.executable, ROOT / "qbit", "--network", "regtest",
                    "--datadir", node.path, "--rpcport", str(node.rpcport), "mine", address]
             started = time.monotonic()
             tip = subprocess.check_output(cmd, env=dict(os.environ, QBIT_BIN_DIR=str(bins)), text=True).strip()
             mine_seconds = round(time.monotonic() - started, 3)
         block = node.rpc("getblock", tip, 0)
         header = node.rpc("getblockheader", tip, "false")
-        assert block.startswith(header) and producer.block_id_bytes(block)[::-1].hex() == tip
+        assert block.startswith(header) and block_id(block) == tip
         assert len(header) > 168 and peer.rpc("getblockcount") == "0"
         (directory / "header.hex").write_text(header)
         (directory / "block.hex").write_text(block)
@@ -83,19 +132,25 @@ def check(directory, bins, replay):
         expect_rpc_error(peer, "bad-ponw-proof", "submitheader", bad_target)
         assert peer.rpc("getblockcount") == "0"
 
-        # A correct proof still requires its producer signature in open mode.
-        witness = json.loads(node.rpc("getblock", tip, 2))["tx"][0]["vin"][0]["txinwitness"]
-        assert len(witness[2]) == 2 * genesis.SIG_SIZE
-        sig_offset = block.index(witness[2], len(header))
-        unsigned = block[:sig_offset] + "00" * genesis.SIG_SIZE + block[sig_offset + len(witness[2]):]
-        assert peer.rpc("submitblock", unsigned) == "bad-miner-signature"
+        tx, = json.loads(node.rpc("getblock", tip, 2))["tx"]
+        assert tx["vin"][0]["txinwitness"] == ["00" * 32]
+        assert [(v["value"], v["scriptPubKey"]["hex"]) for v in tx["vout"] if v["value"]] == [
+            (1_050_000, template["reserve_script"])]
+        next_template = json.loads(node.rpc("getblocktemplate", GBT_RULES))
+        assert "reserve_script" not in next_template and next_template["coinbasevalue"] == 50 * 100_000_000
+        for program in ("22", "33"):
+            candidate = subprocess.check_output(
+                [bins / "qbit-util", "prepareponwblock", "5220" + program * 32],
+                input=json.dumps(next_template), text=True,
+            ).strip()
+            assert node.rpc("getblocktemplate", json.dumps({"mode": "proposal", "data": candidate})) == ""
         assert peer.rpc("submitblock", block) == ""
         expect_rpc_error(peer, "bad-ponw-proof", "submitheader", corrupt)
         peer.stop()
 
         # Connect an empty peer so both the header and the block arrive over P2P.
-        peer = Node(bins, directory / "sync-node", fixture)
-        peer.start("-regtestponw", "-txindex=1")
+        peer = Node(bins, directory / "sync-node")
+        peer.start()
         started = time.monotonic()
         node.rpc("addnode", f"127.0.0.1:{peer.port}", "onetry")
         wait_tip(peer, tip)
@@ -108,11 +163,11 @@ def check(directory, bins, replay):
             time.sleep(0.1)
         assert json.loads(peer.rpc("getrawtransaction", coinbase, 1))["txid"] == coinbase
         peer.rpc("invalidateblock", tip)
-        assert peer.rpc("getbestblockhash") == launch["hash"]
+        assert peer.rpc("getbestblockhash") == genesis
         peer.rpc("reconsiderblock", tip)
         wait_tip(peer, tip)
         peer.stop()
-        peer.start("-regtestponw", "-txindex=1", "-reindex")
+        peer.start("-reindex")
         wait_tip(peer, tip)
         assert peer.rpc("getblockheader", tip, "false") == header
         print(json.dumps(dict(block=tip, height=1, header_bytes=len(header) // 2,
@@ -126,7 +181,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", required=True, type=Path)
     parser.add_argument("--directory", type=Path, help="New directory for retaining the disposable regtest")
-    parser.add_argument("--replay", type=Path, help="Verify a previous run's launch.json and block.hex using CPU only")
+    parser.add_argument("--replay", type=Path, help="Verify a previous run's block.hex using CPU only")
     args = parser.parse_args()
     if args.directory:
         args.directory.mkdir(mode=0o700)

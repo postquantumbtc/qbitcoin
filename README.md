@@ -1,6 +1,6 @@
 # Qbitcoin
 
-Anyone can run Qbitcoin Core, verify the blockchain, create a wallet, and send or receive QBIT. Anyone can mine on the public networks. The current worker searches a deterministic matrix puzzle on Apple’s Neural Engine. Every full node verifies the winning result and the block producer’s signature on its CPU. Mainnet is the live network. Aden is the test network.
+Anyone can run Qbitcoin Core, verify the blockchain, create a wallet, and send or receive QBIT. Anyone can mine on the public networks. The current worker searches a deterministic matrix puzzle on Apple’s Neural Engine. Every full node verifies the winning result and its STARK proof on its CPU. Mainnet is the live network. Aden is the test network.
 
 ## Connect a node and mine
 
@@ -115,11 +115,11 @@ These commands use the environment directly. For Aden, use the same `--network a
 | Mainnet | `qbc1z…` | 19338 | 9333 | 9332 |
 | Aden testnet | `aden1z…` | 49338 | 49333 | 49332 |
 
-Each network has its own signed genesis block. You can check your local genesis with `./qcli getblockhash 0` on Mainnet or `./qcli --network aden getblockhash 0` on Aden. [Expected genesis hashes](https://github.com/postquantumbtc/qbitcoin/blob/main/doc/qbitcoin-networks.md)
+Each network has its own genesis block. You can check your local genesis with `./qcli getblockhash 0` on Mainnet or `./qcli --network aden getblockhash 0` on Aden. [Expected genesis hashes](https://github.com/postquantumbtc/qbitcoin/blob/main/doc/qbitcoin-networks.md)
 
 ## Mine with Apple Neural Engine
 
-Use a synchronized node, a receiving address on the selected network and a compatible Apple silicon Mac running macOS 15 or later. Install an OpenSSL version with ML-DSA-87 support and put it on your PATH. In the mining terminal, install the Python dependencies and the local RISC Zero prover runtime. The macOS archive includes the compiled Qbitcoin prover. [RISC Zero installation](https://dev.risczero.com/api/zkvm/install)
+Use a synchronized node, a receiving address on the selected network and a compatible Apple silicon Mac running macOS 15 or later. In the mining terminal, install the Python dependencies and the local RISC Zero prover runtime. The macOS archive includes the compiled Qbitcoin prover. [RISC Zero installation](https://dev.risczero.com/api/zkvm/install)
 
 ```bash
 rzup install cargo-risczero 3.1.0
@@ -129,57 +129,15 @@ python -m pip install coremltools==9.0 numpy==2.4.6
 ./qbit mine YOUR_MAINNET_ADDRESS
 ```
 
-For Aden, run `./qbit --network aden mine YOUR_ADEN_ADDRESS`. The worker creates its own temporary ML-DSA-87 producer key and prints the accepted block hash. Use `--miner-key FILE` to reuse your own producer identity or `--blocks N` to mine more blocks. The receiving address determines ordinary rewards independently of the producer key.
+For Aden, run `./qbit --network aden mine YOUR_ADEN_ADDRESS`. Anyone can submit a block with valid work. The command prints the accepted block hash. From block 2, your receiving address earns the subsidy and transaction fees. Use `--blocks N` to mine multiple blocks.
 
 Nodes verify the STARK on a CPU. The shipped mining worker requires Apple’s Neural Engine. Support for other NPUs is planned. [Proof format, hardware measurements and reproducible demo](doc/ponw.md)
 
 At genesis, `bootstrapmining=1` allows a Mainnet node to request work before the first peer or fresh block arrives. Any operator can set it in their own node configuration. Once peers and a recent tip are available, normal template checks suffice.
 
-## Project reserve and mining policy
+## Project reserve
 
 Mainnet and Aden each pay **1,050,000 QBIT** in block 1 to the project reserve, within the **21,000,000 QBIT** supply cap. The reserve can first be spent in block 101. Ordinary mining rewards start at 50 QBIT in block 2. Aden uses its own reserve address and the same coinbase maturity. [Issuance and maturity](https://github.com/postquantumbtc/qbitcoin/blob/main/doc/qbitcoin-networks.md#starting-from-genesis)
-
-Both networks start with open mining. Check `mining_approval_required` in the block template. Three administrators named in the genesis certificate can change the policy with two distinct signatures. Each change takes effect for children of the block that includes it and follows the active chain through a reorganization.
-
-To add a producer to the registry for use under a restricted policy, generate its key pair on the miner’s own device. Keep `miner.private.pem` there and share `miner.public.pem` with the administrators.
-
-```bash
-openssl genpkey -algorithm ML-DSA-87 -aes-256-cbc -out miner.private.pem
-openssl pkey -in miner.private.pem -pubout -out miner.public.pem
-```
-
-Prepare the registration request using a synchronized node.
-
-```bash
-./qbit authority prepare grant miner.public.pem --out grant.qbit
-```
-
-Two of the three administrators sign the **same `grant.qbit` file**, each on their own device.
-
-```bash
-# Administrator A
-./qbit authority sign grant.qbit --key admin-a.private.pem --out a.sig
-```
-
-```bash
-# Administrator B
-./qbit authority sign grant.qbit --key admin-b.private.pem --out b.sig
-```
-
-Give the request and both `.sig` files to a producer eligible under the current policy. On that miner’s machine, queue the registration for inclusion in a block.
-
-```bash
-./qbit authority submit grant.qbit --signature a.sig --signature b.sig
-```
-
-Under a restricted policy, a grant authorizes the producer starting in the next block. Use `revoke` to withdraw the grant. To change the policy, prepare one of these requests and follow the same two-signature and submission procedure.
-
-```bash
-./qbit authority prepare restricted --out restrict.qbit
-./qbit authority prepare open --out open.qbit
-```
-
-Restricted mode requires at least one registered miner. For Aden, use `--network aden` before `authority` on every command.
 
 ## Wallets and developer reference
 

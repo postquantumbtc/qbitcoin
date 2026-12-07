@@ -34,15 +34,17 @@ Windows  | `%LOCALAPPDATA%\Bitcoin\` <sup>[\[1\]](#note1)</sup>
 
 2. A custom data directory path can be specified with the `-datadir` option.
 
-3. All content of the data directory, except for `bitcoin.conf` file, is chain-specific. This means the actual data directory paths for non-mainnet cases differ:
+3. All content of the data directory, except for the `qbitcoin.conf` file, is chain-specific. Core uses a separate data directory for each chain.
 
 Chain option                     | Data directory path
 ---------------------------------|------------------------------
-`-chain=main` (default)          | *path_to_datadir*`/`
+`-chain=main` (default)          | *path_to_datadir*`/main-ponw-v1/`
 `-chain=test` or `-testnet`      | *path_to_datadir*`/testnet3/`
-`-chain=aden`                    | *path_to_datadir*`/aden-ponw/`
+`-chain=aden`                    | *path_to_datadir*`/aden-ponw-v1/`
 `-chain=signet` or `-signet`     | *path_to_datadir*`/signet/`
 `-chain=regtest` or `-regtest`   | *path_to_datadir*`/regtest/`
+
+A regtest node using `-regtestponw` stores its files in `regtest-ponw/`.
 
 4. Data directories for custom signets include the message start bytes as the suffix:
 

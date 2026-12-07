@@ -140,9 +140,8 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     CBlockIndex* pindexPrev = m_chainstate.m_chain.Tip();
     assert(pindexPrev != nullptr);
     nHeight = pindexPrev->nHeight + 1;
-    const auto& miner_rules = chainparams.GetConsensus().miner_rules;
-    // Include space for the producer proof and one signed registry change.
-    if (miner_rules) nBlockWeight += 56'000;
+    const auto& reserve = chainparams.GetConsensus().project_reserve_script;
+    const bool pays_reserve{nHeight == 1 && !reserve.empty()};
     if (chainparams.GetConsensus().ponw) nBlockWeight += ponw::MAX_HEADER_EXTENSION * WITNESS_SCALE_FACTOR;
 
     pblock->nVersion = m_chainstate.m_chainman.m_versionbitscache.ComputeBlockVersion(pindexPrev, chainparams.GetConsensus());
@@ -155,7 +154,7 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     pblock->nTime = TicksSinceEpoch<std::chrono::seconds>(NodeClock::now());
     m_lock_time_cutoff = pindexPrev->GetMedianTimePast();
 
-    if (m_mempool) {
+    if (m_mempool && !pays_reserve) {
         LOCK(m_mempool->cs);
         m_mempool->StartBlockBuilding();
         addChunks();
@@ -181,10 +180,7 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
 
     // Add an output that spends the full coinbase reward.
     coinbaseTx.vout.resize(1);
-    coinbaseTx.vout[0].scriptPubKey = m_options.coinbase_output_script;
-    if (miner_rules && nHeight == 1 && miner_rules->allocation) {
-        coinbaseTx.vout[0].scriptPubKey = miner_rules->reserve_script;
-    }
+    coinbaseTx.vout[0].scriptPubKey = pays_reserve ? reserve : m_options.coinbase_output_script;
     // Block subsidy + fees
     const CAmount block_reward{nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus())};
     coinbaseTx.vout[0].nValue = block_reward;
@@ -217,7 +213,6 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     const CTransactionRef& final_coinbase{pblock->vtx[0]};
     if (final_coinbase->HasWitness()) {
         const auto& witness_stack{final_coinbase->vin[0].scriptWitness};
-        // The unsigned template contains the 32-byte reserved value. Producers add their proof after solving.
         Assert(witness_stack.size() == 1 && witness_stack[0].size() == 32);
         coinbase_tx.witness = uint256(witness_stack[0]);
     }
@@ -235,7 +230,7 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     pblock->nNonce         = 0;
 
     if (m_options.test_block_validity) {
-        if (BlockValidationState state{TestBlockValidity(m_chainstate, *pblock, /*check_pow=*/false, /*check_merkle_root=*/false, /*unsigned_template=*/true)}; !state.IsValid()) {
+        if (BlockValidationState state{TestBlockValidity(m_chainstate, *pblock, /*check_pow=*/false, /*check_merkle_root=*/false)}; !state.IsValid()) {
             throw std::runtime_error(strprintf("TestBlockValidity failed: %s", state.ToString()));
         }
     }
