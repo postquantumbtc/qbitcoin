@@ -1062,13 +1062,20 @@ BOOST_AUTO_TEST_CASE(btck_check_block_context_free)
     constexpr size_t NBITS_OFFSET{4 + 32 + 32 + 4};
     constexpr size_t COINBASE_PREVOUT_N_OFFSET{4 + 32 + 32 + 4 + 4 + 4 + 1 + 4 + 1 + 32};
 
-    // Mainnet block 1
-    auto raw_block = hex_string_to_byte_vec("010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e362990101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0704ffff001d0104ffffffff0100f2052a0100000043410496b538e853519c726a2c91e61ec11600ae1390813a627c66fb8be7947be63c52da7589379515d4e0a604f8141781e62294721166bf621e73a82cbf2342c858eeac00000000");
+    // A regtest block paying 50 QBIT to a native witness v2 coinbase output.
+    const auto raw_block = hex_string_to_byte_vec(
+        "040000000101010101010101010101010101010101010101010101010101010101010101c95a0a4bd972fa8b9301d6a5"
+        "23ff9b13868ee8721d22210bf62f78bfa3a41d6900f15365ffff7f200300000001010000000100000000000000000000"
+        "00000000000000000000000000000000000000000000ffffffff020101ffffffff0100f2052a01000000225220111111"
+        "111111111111111111111111111111111111111111111111111111111100000000");
+    ChainParams regtest_params{ChainType::REGTEST};
+    auto consensus_params = regtest_params.GetConsensusParams();
 
-    // Context-free block checks still need consensus params for the optional
-    // proof-of-work validation path.
-    ChainParams mainnet_params{ChainType::MAINNET};
-    auto consensus_params = mainnet_params.GetConsensusParams();
+    ChainParams public_params{ChainType::MAINNET};
+    Block legacy_work{raw_block};
+    BlockValidationState missing_proof;
+    BOOST_CHECK(!legacy_work.Check(public_params.GetConsensusParams(), BlockCheckFlags::POW, missing_proof));
+    BOOST_CHECK(missing_proof.GetBlockValidationResult() == BlockValidationResult::MUTATED);
 
     Block block{raw_block};
     BlockValidationState state;
