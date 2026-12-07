@@ -4,6 +4,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <pow.h>
+#include <hash.h>
+#include <ponw/verify.h>
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -15,6 +17,7 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
 {
     assert(pindexLast != nullptr);
     unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
+    if (params.ponw && pindexLast->nHeight == 0) return nProofOfWorkLimit;
 
     // Only change once per difficulty adjustment interval
     if ((pindexLast->nHeight+1) % params.DifficultyAdjustmentInterval() != 0)
@@ -47,6 +50,17 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
     return CalculateNextWorkRequired(pindexLast, pindexFirst->GetBlockTime(), params);
 }
 
+/** Compute min(limit, floor(target * elapsed / period)) without a 256-bit intermediate overflow. */
+static arith_uint256 ScaleTarget(const arith_uint256& target, uint32_t elapsed, uint32_t period, const arith_uint256& limit)
+{
+    if (elapsed == 0) return 0;
+    const arith_uint256 quotient{target / period};
+    const auto remainder{(target - quotient * period).GetLow64()};
+    const uint64_t tail{remainder * elapsed / period};
+    if (limit < tail || quotient > (limit - tail) / elapsed) return limit;
+    return quotient * elapsed + tail;
+}
+
 unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params& params)
 {
     if (params.fPowNoRetargeting)
@@ -75,19 +89,14 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
         bnNew.SetCompact(pindexLast->nBits);
     }
 
-    bnNew *= nActualTimespan;
-    bnNew /= params.nPowTargetTimespan;
-
-    if (bnNew > bnPowLimit)
-        bnNew = bnPowLimit;
-
-    return bnNew.GetCompact();
+    return ScaleTarget(bnNew, nActualTimespan, params.nPowTargetTimespan, bnPowLimit).GetCompact();
 }
 
 // Check that on difficulty adjustments, the new difficulty does not increase
 // or decrease beyond the permitted limits.
 bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
 {
+    if (params.ponw && height == 1) return new_nbits == UintToArith256(params.powLimit).GetCompact();
     if (params.fPowAllowMinDifficultyBlocks) return true;
 
     if (height % params.DifficultyAdjustmentInterval() == 0) {
@@ -101,12 +110,7 @@ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t heig
         // Calculate the largest difficulty value possible:
         arith_uint256 largest_difficulty_target;
         largest_difficulty_target.SetCompact(old_nbits);
-        largest_difficulty_target *= largest_timespan;
-        largest_difficulty_target /= params.nPowTargetTimespan;
-
-        if (largest_difficulty_target > pow_limit) {
-            largest_difficulty_target = pow_limit;
-        }
+        largest_difficulty_target = ScaleTarget(largest_difficulty_target, largest_timespan, params.nPowTargetTimespan, pow_limit);
 
         // Round and then compare this new calculated value to what is
         // observed.
@@ -117,12 +121,7 @@ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t heig
         // Calculate the smallest difficulty value possible:
         arith_uint256 smallest_difficulty_target;
         smallest_difficulty_target.SetCompact(old_nbits);
-        smallest_difficulty_target *= smallest_timespan;
-        smallest_difficulty_target /= params.nPowTargetTimespan;
-
-        if (smallest_difficulty_target > pow_limit) {
-            smallest_difficulty_target = pow_limit;
-        }
+        smallest_difficulty_target = ScaleTarget(smallest_difficulty_target, smallest_timespan, params.nPowTargetTimespan, pow_limit);
 
         // Round and then compare this new calculated value to what is
         // observed.
@@ -168,4 +167,19 @@ bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Par
         return false;
 
     return true;
+}
+
+bool CheckHeaderProofOfWork(const CBlockHeader& header, const Consensus::Params& params)
+{
+    const auto id{header.GetHash()};
+    if (!params.ponw) {
+        return !header.ponw_proof && CheckProofOfWork(id, header.nBits, params);
+    }
+    // InstallGenesis already verified this exact base header against its signed SHA-256d target.
+    if (id == params.hashGenesisBlock) return !header.ponw_proof;
+    if (!header.ponw_proof) return false;
+    const auto& proof{*header.ponw_proof};
+    const auto seed{(TaggedHash("Qbitcoin/PoNW/v1/seed") << params.hashGenesisBlock << id).GetSHA256()};
+    const auto score{(TaggedHash("Qbitcoin/PoNW/v1/score") << seed << proof.product).GetSHA256()};
+    return CheckProofOfWorkImpl(score, header.nBits, params) && ponw::Verify(seed, proof);
 }

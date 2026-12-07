@@ -12,7 +12,8 @@ from genesis import KEY_SIZE, SIG_SIZE, SPKI, inspect, public_key, sha, write_ne
 
 REQUEST = b"Qbitcoin/RegistryRequest/v1\x00"
 UPDATE = b"QBA\x01"
-GBT = '{"rules":["segwit","permissionedpow"]}'
+GBT = '{"rules":["segwit","signedpow","permissionedpow","ponw-v1"]}'
+OPERATIONS = ("revoke", "grant", "open", "restricted")
 
 
 def tagged(tag, data):
@@ -50,27 +51,29 @@ class LocalSigner:
 
 
 def parse_request(raw):
-    if not raw.startswith(REQUEST) or len(raw) != len(REQUEST) + 32 + 45 + KEY_SIZE:
+    if not raw.startswith(REQUEST) or len(raw) < len(REQUEST) + 32 + 45:
         raise ValueError("Invalid miner registry request")
     chain = raw[len(REQUEST):len(REQUEST)+32]
     body = raw[len(REQUEST)+32:]
-    if not body.startswith(UPDATE) or body[44] not in (0,1):
+    if not body.startswith(UPDATE) or body[44] >= len(OPERATIONS) or len(body) != 45 + (KEY_SIZE if body[44] < 2 else 0):
         raise ValueError("Invalid miner registry operation")
     return chain, body
 
 
 def describe(chain, body):
-    return dict(genesis=chain[::-1].hex(), sequence=struct.unpack_from("<Q", body, 4)[0],
-                previous_revision=body[12:44].hex(), action="grant" if body[44] else "revoke",
-                miner_key_id=sha(body[45:]).hex())
+    result = dict(genesis=chain[::-1].hex(), sequence=struct.unpack_from("<Q", body, 4)[0],
+                  previous_revision=body[12:44].hex(), action=OPERATIONS[body[44]])
+    if body[44] < 2:
+        result["miner_key_id"] = sha(body[45:]).hex()
+    return result
 
 
 def populate_parser(commands):
     group = commands.add_parser("authority", help="Manage the on-chain miner registry")
     actions = group.add_subparsers(dest="action", required=True)
     prepare = actions.add_parser("prepare")
-    prepare.add_argument("operation", choices=("grant","revoke"))
-    prepare.add_argument("public_key", type=Path)
+    prepare.add_argument("operation", choices=OPERATIONS)
+    prepare.add_argument("public_key", nargs="?", type=Path, help="Miner public key for grant or revoke")
     prepare.add_argument("--out", type=Path, required=True)
     sign = actions.add_parser("sign")
     sign.add_argument("request", type=Path)
@@ -98,11 +101,17 @@ def authority(args, network, rpc):
     prev = bytes.fromhex(template["registry_revision"])
     seq = template["registry_sequence"] + 1
     if args.action == "prepare":
-        public = public_key(args.public_key)
-        grant = args.operation == "grant"
-        if (sha(public).hex() in template["authorized_miners"]) == grant:
+        op = OPERATIONS.index(args.operation)
+        if (op < 2) != bool(args.public_key):
+            raise ValueError("A public key is required only for grant or revoke")
+        public = public_key(args.public_key) if op < 2 else b""
+        if op < 2 and (sha(public).hex() in template["authorized_miners"]) == (op == 1):
             raise ValueError("The miner already has the requested authorization status")
-        body = UPDATE + struct.pack("<Q",seq) + prev + bytes([grant]) + public
+        if op >= 2 and template["mining_approval_required"] == (op == 3):
+            raise ValueError("The network already has the requested mining policy")
+        if op == 3 and not template["authorized_miners"]:
+            raise ValueError("Register a miner before requiring approval")
+        body = UPDATE + struct.pack("<Q",seq) + prev + bytes([op]) + public
         write_new(args.out, REQUEST + chain + body)
         print(json.dumps(describe(chain, body), indent=2))
         return
@@ -143,8 +152,15 @@ def authority(args, network, rpc):
     print(f"Registry update {seq} queued for the next locally mined block")
 
 
+def block_id_bytes(block):
+    header = bytes.fromhex(block[:168])
+    if header[72:76] == struct.pack("<I", 0xff504e57):
+        header = header[:72] + header[76:84]
+    return sha(sha(header[:80]))
+
+
 def block_signature(signer, worker, block, genesis, height):
-    header_hash = sha(sha(bytes.fromhex(block[:160])))
+    header_hash = block_id_bytes(block)
     digest = tagged("Qbitcoin/MinerBlock/v1", bytes.fromhex(genesis)[::-1] + struct.pack("<I",height) + header_hash)
     data = dict(block=block, genesis=genesis, height=height, signature=signer.sign(digest).hex())
     return subprocess.check_output([worker,"sealblock"],input=json.dumps(data),text=True).strip()

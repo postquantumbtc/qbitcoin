@@ -32,7 +32,8 @@ def main():
         package = Path(tmp) / name
         binaries = package / "bin"
         binaries.mkdir(parents=True)
-        for program in PROGRAMS:
+        programs = PROGRAMS + (("qbit-ponw-prove",) if args.platform == "macos-arm64" else ())
+        for program in programs:
             candidates = list((args.build / "bin").rglob(program + suffix))
             if len(candidates) != 1:
                 raise RuntimeError(f"Expected one {program} executable, found {len(candidates)}")
@@ -48,11 +49,15 @@ def main():
                 raise RuntimeError("Daemon did not reject the regression-test chain")
         for file in ("COPYING", "README.md", "qbit", "qcli", "qpeer"):
             shutil.copy2(ROOT / file, package / file)
-        for name_in_doc in ("qbitcoin-networks.md", "qbitcoin-integration.md", "caprover.md"):
+        for name_in_doc in ("qbitcoin-networks.md", "qbitcoin-integration.md", "caprover.md", "ponw.md"):
             (package/"doc").mkdir(exist_ok=True)
             shutil.copy2(ROOT / "doc" / name_in_doc, package / "doc" / name_in_doc)
         shutil.copytree(ROOT/"contrib/peer", package/"contrib/peer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copytree(ROOT/"contrib/permissioned", package/"contrib/permissioned", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        if args.platform == "macos-arm64":
+            worker = package / "contrib" / "ponw"
+            worker.mkdir()
+            shutil.copy2(ROOT / "contrib/ponw/miner.py", worker)
         shutil.copy2(ROOT/"src/crypto/mldsa-native/LICENSE", package/"LICENSE-mldsa-native")
         subprocess.run([sys.executable, "-I", str(ROOT / "contrib/release/test_miner.py"), str(package)],
                        cwd=package, check=True, timeout=180)

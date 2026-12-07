@@ -119,6 +119,12 @@ void ReadSigNetArgs(const ArgsManager& args, CChainParams::SigNetOptions& option
 
 void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& options)
 {
+    options.ponw = args.GetBoolArg("-regtestponw", false);
+    if (const auto bits = args.GetArg("-regtestponwbits")) {
+        const auto value = ToIntegral<uint32_t>(*bits, 16);
+        if (!options.ponw || bits->size() != 8 || !value) throw std::runtime_error("Use -regtestponwbits with -regtestponw and eight hexadecimal digits");
+        options.ponw_bits = *value;
+    }
     if (args.IsArgSet("-regtestlaunch")) {
         const auto [ok, text] = ReadBinaryFile(args.GetPathArg("-regtestlaunch"), 64 * 1024);
         UniValue data;

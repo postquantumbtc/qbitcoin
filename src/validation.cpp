@@ -3936,8 +3936,13 @@ void ChainstateManager::ReceivedBlockTransactions(const CBlock& block, CBlockInd
 static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, const Consensus::Params& consensusParams, bool fCheckPOW = true)
 {
     // Check proof of work matches claimed amount
-    if (fCheckPOW && !CheckProofOfWork(block.GetHash(), block.nBits, consensusParams))
+    if (fCheckPOW && !CheckHeaderProofOfWork(block, consensusParams)) {
+        if (block.ponw_proof || consensusParams.ponw) {
+            // A peer can send another witness for the same block ID.
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "bad-ponw-proof", "invalid neural proof of work");
+        }
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "high-hash", "proof of work failed");
+    }
 
     return true;
 }
@@ -4129,7 +4134,7 @@ void ChainstateManager::GenerateCoinbaseCommitment(CBlock& block, const CBlockIn
 bool HasValidProofOfWork(std::span<const CBlockHeader> headers, const Consensus::Params& consensusParams)
 {
     return std::ranges::all_of(headers,
-                               [&](const auto& header) { return CheckProofOfWork(header.GetHash(), header.nBits, consensusParams); });
+                               [&](const auto& header) { return CheckHeaderProofOfWork(header, consensusParams); });
 }
 
 bool IsBlockMutated(const CBlock& block, bool check_witness_root, bool permissioned)
@@ -4302,6 +4307,9 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
     // Check for duplicate
     uint256 hash = block.GetHash();
     BlockMap::iterator miSelf{m_blockman.m_block_index.find(hash)};
+    if (hash == GetConsensus().hashGenesisBlock && block.ponw_proof) {
+        return CheckBlockHeader(block, state, GetConsensus());
+    }
     if (hash != GetConsensus().hashGenesisBlock) {
         if (miSelf != m_blockman.m_block_index.end()) {
             // Block header is already known.
@@ -4313,7 +4321,8 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
                 return state.Invalid(BlockValidationResult::BLOCK_CACHED_INVALID, "duplicate-invalid",
                                      strprintf("block %s was previously marked invalid", hash.ToString()));
             }
-            return true;
+            // A second serialization of a known ID can carry a different proof.
+            return block.ponw_proof == pindex->ponw_proof || CheckBlockHeader(block, state, GetConsensus());
         }
 
         if (!CheckBlockHeader(block, state, GetConsensus())) {

@@ -62,6 +62,7 @@ void HeadersSyncState::Finalize()
     ClearShrink(m_header_commitments);
     m_last_header_received.SetNull();
     ClearShrink(m_redownloaded_headers);
+    ClearShrink(m_redownloaded_proofs);
     m_redownload_buffer_last_hash.SetNull();
     m_redownload_buffer_first_prev_hash.SetNull();
     m_process_all_remaining_headers = false;
@@ -172,6 +173,7 @@ bool HeadersSyncState::ValidateAndStoreHeadersCommitments(std::span<const CBlock
 
     if (m_current_chain_work >= m_minimum_required_work) {
         m_redownloaded_headers.clear();
+        m_redownloaded_proofs.clear();
         m_redownload_buffer_last_height = m_chain_start.nHeight;
         m_redownload_buffer_first_prev_hash = m_chain_start.GetBlockHash();
         m_redownload_buffer_last_hash = m_chain_start.GetBlockHash();
@@ -279,6 +281,7 @@ bool HeadersSyncState::ValidateAndStoreRedownloadedHeader(const CBlockHeader& he
 
     // Store this header for later processing.
     m_redownloaded_headers.emplace_back(header);
+    if (m_consensus_params.ponw) m_redownloaded_proofs.push_back(header.ponw_proof);
     m_redownload_buffer_last_height = next_height;
     m_redownload_buffer_last_hash = header.GetHash();
 
@@ -295,6 +298,10 @@ std::vector<CBlockHeader> HeadersSyncState::PopHeadersReadyForAcceptance()
     while (m_redownloaded_headers.size() > m_params.redownload_buffer_size ||
             (m_redownloaded_headers.size() > 0 && m_process_all_remaining_headers)) {
         ret.emplace_back(m_redownloaded_headers.front().GetFullHeader(m_redownload_buffer_first_prev_hash));
+        if (m_consensus_params.ponw) {
+            ret.back().ponw_proof = std::move(m_redownloaded_proofs.front());
+            m_redownloaded_proofs.pop_front();
+        }
         m_redownloaded_headers.pop_front();
         m_redownload_buffer_first_prev_hash = ret.back().GetHash();
     }

@@ -803,6 +803,17 @@ BOOST_AUTO_TEST_CASE(btck_block_header_tests)
     auto header_roundtrip{BlockHeader{header.ToBytes()}};
     check_equal(header_roundtrip.ToBytes(), mainnet_block_1_header);
 
+    // A PoNW wire header carries a bounded proof after the canonical ID fields.
+    auto extended{mainnet_block_1_header};
+    extended.insert(extended.begin() + 72, {std::byte{0x57}, std::byte{0x4e}, std::byte{0x50}, std::byte{0xff}});
+    extended.resize(extended.size() + 32);
+    extended.insert(extended.end(), {std::byte{1}, std::byte{7}});
+    BlockHeader with_proof{extended};
+    check_equal(with_proof.ToBytes(), mainnet_block_1_header);
+    check_equal(with_proof.Hash().ToBytes(), header.Hash().ToBytes());
+    extended.push_back(std::byte{0});
+    BOOST_CHECK(btck_block_header_create(extended.data(), extended.size()) == nullptr);
+
     auto raw_block = hex_string_to_byte_vec("010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e362990101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0704ffff001d0104ffffffff0100f2052a0100000043410496b538e853519c726a2c91e61ec11600ae1390813a627c66fb8be7947be63c52da7589379515d4e0a604f8141781e62294721166bf621e73a82cbf2342c858eeac00000000");
     Block block{raw_block};
     BlockHeader block_header{block.GetHeader()};

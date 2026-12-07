@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 
-GENESIS = "000000001ef6dd17b33c25c1cf163313ecdce3cc82e9ec2f6df9f6505eebf5cd"
+GENESIS = "000169bc2b6d32eb55db89c448eca396fa8627e225c129345210d9339b3287cf"
 PROGRAM = "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
 ADDRESS = "qbc1zj8wr38865q28pdlkdmhytf9wjqndz4yp0365ml3z9x9nlgjpllxsf76jqg"
 TARGET = "7fffff" + "00" * 29
@@ -31,18 +31,32 @@ def check_node(package):
     assert wait(process, rpc) == GENESIS
     assert rpc.call_args_list == [call("-rpcclienttimeout=2", "getblockhash", "0")] * 2
 
+    networks = runpy.run_path(str(package / "qbit"))["NETWORKS"]
+    reserves = {"main": "2d59339586cb4fb8b9dda08a6da66d718d0d8ca86a5f1708c9f0b37bba301bff",
+                "aden": "1f097b15d6af4a23284e60493ece10402d0c17b5dc14a2753b20994ba1bc26c2"}
+    for net, reserve in reserves.items():
+        check_public_genesis(package, net, networks[net], reserve)
+
+
+def check_public_genesis(package, net, identity, reserve):
     with tempfile.TemporaryDirectory() as data:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = str(listener.getsockname()[1])
-        (Path(data) / "qbitcoin.conf").write_text("listen=0\nconnect=0\ndnsseed=0\nfixedseeds=0\n")
-        node = [sys.executable, "-I", str(package / "qbit"), "--datadir", data, "--rpcport", port]
-        cli = [sys.executable, "-I", str(package / "qcli"), "-datadir=" + data, "-rpcport=" + port]
+        (Path(data) / "qbitcoin.conf").write_text(f"[{net}]\nlisten=0\nconnect=0\ndnsseed=0\nfixedseeds=0\nbootstrapmining=1\n")
+        node = [sys.executable, "-I", str(package / "qbit"), "--network", net, "--datadir", data, "--rpcport", port]
+        cli = [sys.executable, "-I", str(package / "qcli"), "--network", net, "-datadir=" + data, "-rpcport=" + port]
         try:
             subprocess.run([*node, "start"], cwd=data, check=True, timeout=70)
-            assert subprocess.check_output([*cli, "getblockhash", "0"], cwd=data, text=True).strip() == GENESIS
+            assert subprocess.check_output([*cli, "getblockhash", "0"], cwd=data, text=True).strip() == identity.genesis
+            rules = json.dumps({"rules": ["segwit", "signedpow", "ponw-v1"]})
+            template = json.loads(subprocess.check_output([*cli, "getblocktemplate", rules], cwd=data, text=True))
+            assert not template["mining_approval_required"] and {"!signedpow", "!ponw-v1"} <= set(template["rules"])
+            assert template["ponw_genesis"] == identity.genesis and template["bits"] == "1f01df65"
+            assert template["height"] == 1 and template["coinbasevalue"] == 1050000 * 100000000
+            assert template["reserve_script"] == "5220" + reserve
         finally:
-            if (Path(data) / ".cookie").exists():
+            if (Path(data) / identity.subdir / ".cookie").exists():
                 subprocess.run([*node, "stop"], cwd=data, check=True, timeout=35)
 
 
@@ -105,7 +119,8 @@ def check_package(package):
     with HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as data:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            (Path(data) / ".cookie").write_text("operator:test")
+            (Path(data) / "main-ponw").mkdir()
+            (Path(data) / "main-ponw" / ".cookie").write_text("operator:test")
             command = [sys.executable, "-I", str(package / "qbit"), "--datadir", data,
                        "--rpcport", str(server.server_port), "mine", ADDRESS]
             result = subprocess.run([*command, "--blocks", "3"], cwd=data, capture_output=True, text=True, timeout=40)

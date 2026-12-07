@@ -6,12 +6,16 @@
 import argparse
 import json
 import os
+import platform
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import ExitStack
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -21,7 +25,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "contrib" / "permissioned"))
 import producer
-BIN = ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"
+BIN = Path(os.environ.get("QBIT_BIN_DIR", ROOT / "bin" if (ROOT / "bin").is_dir() else ROOT / "build" / "bin"))
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -33,8 +37,9 @@ class Network(NamedTuple):
 
 
 NETWORKS = {
-    "main": Network("000000001ef6dd17b33c25c1cf163313ecdce3cc82e9ec2f6df9f6505eebf5cd", "qbc", 9332, ""),
-    "aden": Network("00000000eb71122364b7759ee99ee4063852d4fcbaf2227f4f13616a835bcb89", "aden", 49332, "aden-v2"),
+    "main": Network("000169bc2b6d32eb55db89c448eca396fa8627e225c129345210d9339b3287cf", "qbc", 9332, "main-ponw"),
+    "aden": Network("00016e5b9de133f5124d599d9e394cdd2999858249219d88664481649f459870", "aden", 49332, "aden-ponw"),
+    "regtest": Network("", "qbcrt", 19443, "regtest"),
 }
 MLDSA87_PUBLIC_KEY_BYTES = 2592
 
@@ -77,6 +82,7 @@ def public_key_descriptor(path, hex_input):
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", choices=NETWORKS, default="main", help="Qbitcoin network (default: main)")
+    parser.add_argument("--regtestlaunch", type=Path, help="Signed genesis fixture for the regtest mining node")
     parser.add_argument("--datadir", type=Path, help="Base Core data directory, before the network subdirectory")
     parser.add_argument("--rpcport", type=int, help="Local RPC port (default: selected network's port)")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -92,7 +98,7 @@ def arguments():
     send.add_argument("amount", type=amount)
     mine = commands.add_parser("mine", help="Solve proof of work on this computer and submit blocks to Core")
     mine.add_argument("address", help="ML-DSA-87 reward address for the selected network")
-    mine.add_argument("--miner-key", type=Path, help="Authorized ML-DSA-87 producer private key in PEM format")
+    mine.add_argument("--miner-key", type=Path, help="ML-DSA-87 producer key in PEM format (optional in open mining)")
     mine.add_argument("--miner-pass-fd", type=int, help="Read the producer key passphrase from an inherited descriptor")
     mine.add_argument("--blocks", type=int, default=1, help="Stop after this many accepted blocks (default: 1)")
     mine.add_argument("--rpc-command", help="RPC command prefix, e.g. ssh -T HOST docker exec -i CONTAINER qbitcoin-node cli")
@@ -103,6 +109,8 @@ def arguments():
         command.add_argument("--wallet", help="Name of a loaded wallet")
     commands.add_parser("stop", help="Stop the selected node")
     args = parser.parse_args()
+    if args.network == "regtest" and (not args.regtestlaunch or args.command != "mine"):
+        parser.error("Use --network regtest with --regtestlaunch FILE and the mine command.")
     if args.rpcport is None:
         args.rpcport = NETWORKS[args.network].port
     if not 1 <= args.rpcport <= 65535:
@@ -150,9 +158,12 @@ def print_node_transaction(tx, rpc_json):
 
 
 def grind_block(executable, template_json, template, payout_script, rpc):
-    with subprocess.Popen([executable, "grindblock", payout_script], stdin=subprocess.PIPE,
+    ponw = "!ponw-v1" in template["rules"]
+    command = ([sys.executable, ROOT / "contrib" / "ponw" / "miner.py", executable, payout_script]
+               if ponw else [executable, "grindblock", payout_script])
+    with subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=ponw,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as worker:
-        deadline = time.monotonic() + 120
+        deadline = None if ponw else time.monotonic() + 120
         try:
             while True:
                 try:
@@ -160,16 +171,26 @@ def grind_block(executable, template_json, template, payout_script, rpc):
                     break
                 except subprocess.TimeoutExpired:
                     template_json = None  # communicate resumes the original write on the next call.
-                    if time.monotonic() >= deadline or rpc("getbestblockhash") != template["previousblockhash"]:
+                    if (deadline is not None and time.monotonic() >= deadline) or rpc("getbestblockhash") != template["previousblockhash"]:
                         return None
         finally:
             if worker.poll() is None:
-                worker.kill()
+                if ponw:
+                    try:
+                        os.killpg(worker.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass  # The process group finished between poll and kill.
+                else:
+                    worker.kill()
                 worker.communicate()
     if worker.returncode:
-        if error.strip() == "Could not satisfy difficulty target":
+        if (ponw and worker.returncode == os.EX_TEMPFAIL) or error.strip() == "Could not satisfy difficulty target":
             return None
         raise RuntimeError(error.strip() or "Local mining worker failed.")
+    if ponw:
+        for line in error.splitlines():
+            if line.startswith("PoNW completed "):
+                print(line, file=sys.stderr)
     return output.strip()
 
 
@@ -186,6 +207,11 @@ def submitted_confirmations(rpc, block_hash):
 
 
 def mine(args, network, bin_dir, common):
+    with ExitStack() as resources:
+        return mine_blocks(args, network, bin_dir, common, resources)
+
+
+def mine_blocks(args, network, bin_dir, common, resources):
     command = shlex.split(args.rpc_command) if args.rpc_command else [bin_dir / ("qbit-cli" + EXE), *common, "-rpcconnect=127.0.0.1"]
     if not command:
         raise RuntimeError("The RPC command is empty.")
@@ -218,9 +244,20 @@ def mine(args, network, bin_dir, common):
     while len(accepted) < args.blocks:
         work = rpc("getblocktemplate", producer.GBT)
         template = json.loads(work)
-        if "!permissionedpow" in template["rules"]:
-            if not signer or sha256(signer.public).hexdigest() not in template["authorized_miners"]:
+        if "!ponw-v1" in template["rules"]:
+            if template.get("ponw_genesis") != network.genesis:
+                raise RuntimeError("PoNW template belongs to another network")
+            if sys.platform != "darwin" or platform.machine() != "arm64":
+                raise RuntimeError("PoNW v1 mining requires an Apple silicon Mac with a Neural Engine")
+        restricted = "!permissionedpow" in template["rules"]
+        signed = restricted or "!signedpow" in template["rules"]
+        if signed:
+            if restricted and (not signer or sha256(signer.public).hexdigest() not in template["authorized_miners"]):
                 raise RuntimeError("Supply an authorized producer private key with --miner-key")
+            if signer is None:
+                private = Path(resources.enter_context(tempfile.TemporaryDirectory())) / "producer.pem"
+                subprocess.run(["openssl", "genpkey", "-algorithm", "ML-DSA-87", "-out", private], check=True)
+                signer = producer.LocalSigner(private)
             template["producer_public_key"] = signer.public.hex()
             pending = args.datadir / network.subdir / "qbit-miner-update"
             if pending.is_file():
@@ -234,10 +271,9 @@ def mine(args, network, bin_dir, common):
         block = grind_block(worker, work, template, payout_script, rpc)
         if block is None:
             continue
-        if "!permissionedpow" in template["rules"]:
+        if signed:
             block = producer.block_signature(signer, worker, block, network.genesis, template["height"])
-        header = bytes.fromhex(block[:160])
-        block_hash = sha256(sha256(header).digest()).digest()[::-1].hex()
+        block_hash = producer.block_id_bytes(block)[::-1].hex()
         outcome = rpc("submitblock", block)
         if outcome in ("inconclusive-not-best-prevblk", "stale-prevblk"):
             continue
@@ -274,6 +310,9 @@ def run(args, bin_dir=BIN):
     common = [f"-chain={args.network}", f"-datadir={args.datadir}", f"-rpcport={args.rpcport}"]
 
     if args.command == "mine":
+        if args.network == "regtest" and getattr(args, "regtestlaunch", None):
+            fixture = json.loads(args.regtestlaunch.read_text())
+            network = network._replace(genesis=transaction_id(fixture["hash"]))
         mine(args, network, bin_dir, common)
         return
 

@@ -6,6 +6,7 @@
 #ifndef BITCOIN_PRIMITIVES_BLOCK_H
 #define BITCOIN_PRIMITIVES_BLOCK_H
 
+#include <ponw/header.h>
 #include <primitives/transaction.h>
 #include <serialize.h>
 #include <uint256.h>
@@ -33,13 +34,19 @@ public:
     uint32_t nTime;
     uint32_t nBits;
     uint32_t nNonce;
+    ponw::ProofRef ponw_proof;
 
     CBlockHeader()
     {
         SetNull();
     }
 
-    SERIALIZE_METHODS(CBlockHeader, obj) { READWRITE(obj.nVersion, obj.hashPrevBlock, obj.hashMerkleRoot, obj.nTime, obj.nBits, obj.nNonce); }
+    SERIALIZE_METHODS(CBlockHeader, obj)
+    {
+        READWRITE(obj.nVersion, obj.hashPrevBlock, obj.hashMerkleRoot, obj.nTime);
+        if constexpr (ser_action.ForRead()) ponw::ReadWork(s, obj);
+        else ponw::WriteWork(s, obj);
+    }
 
     void SetNull()
     {
@@ -49,6 +56,7 @@ public:
         nTime = 0;
         nBits = 0;
         nNonce = 0;
+        ponw_proof.reset();
     }
 
     bool IsNull() const

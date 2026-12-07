@@ -238,7 +238,9 @@ bool DecodeHexBlockHeader(CBlockHeader& header, const std::string& hex_header)
 
     const std::vector<unsigned char> header_data{ParseHex(hex_header)};
     try {
-        SpanReader{header_data} >> header;
+        SpanReader reader{header_data};
+        reader >> header;
+        if (header.ponw_proof && !reader.empty()) return false;
     } catch (const std::exception&) {
         return false;
     }

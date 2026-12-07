@@ -143,6 +143,7 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     const auto& miner_rules = chainparams.GetConsensus().miner_rules;
     // Include space for the producer proof and one signed registry change.
     if (miner_rules) nBlockWeight += 56'000;
+    if (chainparams.GetConsensus().ponw) nBlockWeight += ponw::MAX_HEADER_EXTENSION * WITNESS_SCALE_FACTOR;
 
     pblock->nVersion = m_chainstate.m_chainman.m_versionbitscache.ComputeBlockVersion(pindexPrev, chainparams.GetConsensus());
     // -regtest only: allow overriding block.nVersion with

@@ -27,9 +27,18 @@ struct Registry {
     uint64_t sequence{0};
     uint256 revision;
     std::set<uint256> miners;
+    bool approval_required{true};
     Registry() = default;
     template<class Stream> Registry(deserialize_type, Stream& s) { s >> *this; }
-    SERIALIZE_METHODS(Registry, obj) { READWRITE(obj.sequence, obj.revision, obj.miners); }
+    SERIALIZE_METHODS(Registry, obj)
+    {
+        // At most one update per block. The high bit is unused by historical sequences.
+        constexpr uint64_t OPEN{uint64_t{1} << 63};
+        uint64_t encoded{0};
+        SER_WRITE(obj, encoded = obj.sequence | (obj.approval_required ? 0 : OPEN));
+        READWRITE(encoded, obj.revision, obj.miners);
+        SER_READ(obj, obj.sequence = encoded & ~OPEN; obj.approval_required = !(encoded & OPEN));
+    }
 };
 
 struct Rules {
@@ -44,7 +53,7 @@ struct SealedGenesis {
     uint32_t extra_nonce, nonce;
 };
 void InstallGenesis(Consensus::Params& params, CBlock& block, MessageStartChars& magic,
-                    const SealedGenesis& launch, uint8_t network, bool regtest = false);
+                    const SealedGenesis& launch, uint8_t network, bool regtest = false, bool open_mining = false);
 CAmount Subsidy(int height, const Consensus::Params& params);
 CScript MinerScript(const uint256& key_id);
 CScript UpdateScript(std::span<const unsigned char> record);

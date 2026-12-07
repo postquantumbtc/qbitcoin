@@ -259,6 +259,8 @@ private:
      *  until enough commitments have been verified; those are stored in
      *  m_redownloaded_headers */
     std::deque<CompressedHeader> m_redownloaded_headers;
+    //! Only populated on PoNW regtest, preserving the compact legacy header buffer.
+    std::deque<ponw::ProofRef> m_redownloaded_proofs;
 
     /** Height of last header in m_redownloaded_headers */
     int64_t m_redownload_buffer_last_height{0};

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install verified public genesis archives in a Qbitcoin release checkout."""
+"""Install the signed launch certificates used to derive the public PoNW genesis blocks."""
 import argparse
 import json
 import re
@@ -50,16 +50,8 @@ def main():
         parser.add_argument("--"+net,type=Path,required=True)
     args = parser.parse_args()
     root = args.workspace.resolve()
-    pin_files = ["qbitcoin/qbit","qbitcoin/contrib/caprover/node.sh","qbitcoin/contrib/release/test_miner.py",
-                 "qbitcoin/doc/qbitcoin-networks.md","wallet/server.py","explorer/chain.py","swap/qbitswap/catalog.py"]
-    support = root/".qbit-team/tools"
-    if support.is_dir():
-        pin_files += [str(p.relative_to(root)) for p in support.glob("*.py")
-                      if any(("@QBIT_"+n.upper()+"_GENESIS@") in p.read_text() for n in RECORD_DIGESTS)]
     compiled = root/"qbitcoin/src/kernel/permissioned_genesis.h"
-    original_header = compiled.read_text()
-    changes = {root/f: (root/f).read_text() for f in pin_files}
-    changes[compiled] = original_header
+    contents = compiled.read_text()
     for name in RECORD_DIGESTS:
         archive = json.loads(getattr(args,name).read_text())
         validate(archive,name)
@@ -69,30 +61,19 @@ def main():
                      + literal(archive["record"])+',\n'+literal(archive["approvals"])
                      + f',\n    "{archive["hash"]}", {archive["extra_nonce"]}U, {archive["nonce"]}U}};')
         if name == "aden":
-            old = re.search(r"inline constexpr SealedGenesis ADEN_GENESIS\{[^}]*\};", changes[compiled])
+            old = re.search(r"inline constexpr SealedGenesis ADEN_GENESIS\{[^}]*\};", contents)
             if old and ORIGINAL_ADEN_HASH in old.group():
-                changes[compiled] = changes[compiled].replace(old.group(), installed)
+                contents = contents.replace(old.group(), installed)
             magic = bytes.fromhex(inspect(bytes.fromhex(archive["record"]))[0]["p2p_magic"])
             new_magic = "ADEN_MAGIC{" + ", ".join(f"0x{b:02x}" for b in magic) + "}"
-            changes[compiled] = changes[compiled].replace("ADEN_MAGIC{0xe0, 0x1b, 0xe1, 0xa2}", new_magic)
-            if new_magic not in changes[compiled]:
+            contents = contents.replace("ADEN_MAGIC{0xe0, 0x1b, 0xe1, 0xa2}", new_magic)
+            if new_magic not in contents:
                 raise ValueError("Unexpected Aden P2P identifier")
-            for f in pin_files:
-                changes[root/f] = changes[root/f].replace(ORIGINAL_ADEN_HASH, archive["hash"])
-        if initial not in changes[compiled] and installed not in changes[compiled]:
+        if initial not in contents and installed not in contents:
             raise ValueError(f"Unexpected {name} release source")
-        changes[compiled] = changes[compiled].replace(initial,installed)
-        marker = f"@QBIT_{prefix}_GENESIS@"
-        for f in pin_files:
-            path = root/f
-            if f in pin_files[:6] and (name=="main" or not f.endswith("test_miner.py")):
-                if marker not in changes[path] and archive["hash"] not in changes[path]:
-                    raise ValueError(f"Missing {name} genesis pin in {path}")
-            changes[path] = changes[path].replace(marker,archive["hash"])
-    # Validate every archive and destination before writing. Re-running completes interrupted installs.
-    for path, contents in changes.items():
-        if contents != path.read_text():
-            path.write_text(contents)
+        contents = contents.replace(initial,installed)
+    if contents != compiled.read_text():
+        compiled.write_text(contents)
 
 
 if __name__ == "__main__":

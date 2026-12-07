@@ -65,7 +65,7 @@ set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
 
 # Keep the upstream numeric RPC compatibility level independent of QBIT releases.
 project(QbitcoinCore
-  VERSION 1.1.0
+  VERSION 2.0.0
   DESCRIPTION "Qbitcoin Core"
   HOMEPAGE_URL "https://postquantumbtc.org/"
   LANGUAGES NONE
@@ -120,6 +120,7 @@ option(BUILD_CLI "Build bitcoin-cli executable." ON)
 option(BUILD_TESTS "Build test_bitcoin and other unit test executables." ON)
 option(BUILD_TX "Build bitcoin-tx executable." ${BUILD_TESTS})
 option(BUILD_UTIL "Build bitcoin-util executable." ${BUILD_TESTS})
+option(BUILD_PONW_PROVER "Build the local PoNW mining prover" OFF)
 cmake_dependent_option(BUILD_GUI_TESTS "Build test_bitcoin-qt executable." ON "BUILD_GUI;BUILD_TESTS" OFF)
 
 option(BUILD_UTIL_CHAINSTATE "Build experimental bitcoin-chainstate executable." OFF)
@@ -670,6 +671,7 @@ endif()
 add_subdirectory(test)
 add_subdirectory(doc)
 
+add_subdirectory(src/ponw)
 add_subdirectory(src)
 
 include(Maintenance)

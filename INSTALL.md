@@ -1,1 +1,1 @@
-See [doc/build-\*.md](/doc)
+Install Rust with Cargo to build the CPU proof verifier. For platform-specific Core prerequisites, see the [build guides](doc/). The [mining guide](doc/ponw.md) covers the optional Apple silicon worker and prover.

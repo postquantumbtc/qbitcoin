@@ -145,6 +145,7 @@ public:
     uint32_t nTime{0};
     uint32_t nBits{0};
     uint32_t nNonce{0};
+    ponw::ProofRef ponw_proof;
 
     //! (memory only) Sequential id assigned to distinguish order in which blocks are received.
     //! Initialized to SEQ_ID_INIT_FROM_DISK{1} when loading blocks from disk, except for blocks
@@ -159,7 +160,8 @@ public:
           hashMerkleRoot{block.hashMerkleRoot},
           nTime{block.nTime},
           nBits{block.nBits},
-          nNonce{block.nNonce}
+          nNonce{block.nNonce},
+          ponw_proof{block.ponw_proof}
     {
     }
 
@@ -195,6 +197,7 @@ public:
         block.nTime = nTime;
         block.nBits = nBits;
         block.nNonce = nNonce;
+        block.ponw_proof = ponw_proof;
         return block;
     }
 
@@ -358,8 +361,8 @@ public:
         READWRITE(obj.hashPrev);
         READWRITE(obj.hashMerkleRoot);
         READWRITE(obj.nTime);
-        READWRITE(obj.nBits);
-        READWRITE(obj.nNonce);
+        if constexpr (ser_action.ForRead()) ponw::ReadWork(s, obj);
+        else ponw::WriteWork(s, obj);
         if (obj.nStatus & BLOCK_MINER_UPDATE) READWRITE(obj.miner_registry);
     }
 

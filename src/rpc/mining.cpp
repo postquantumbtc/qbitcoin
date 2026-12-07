@@ -167,6 +167,7 @@ static RPCMethod getnetworkhashps()
 
 static bool GenerateBlock(ChainstateManager& chainman, CBlock&& block, uint64_t& max_tries, std::shared_ptr<const CBlock>& block_out, bool process_new_block)
 {
+    if (chainman.GetConsensus().ponw) throw JSONRPCError(RPC_MISC_ERROR, "Use qbit mine to solve the PoNW matrix puzzle");
     block_out.reset();
     block.hashMerkleRoot = BlockMerkleRoot(block);
 
@@ -728,6 +729,8 @@ static RPCMethod getblocktemplate()
                 {RPCResult::Type::STR, "bits", "compressed target of next block"},
                 {RPCResult::Type::NUM, "height", "The height of the next block"},
                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
+                {RPCResult::Type::STR_HEX, "ponw_genesis", /*optional=*/true, "Genesis block hash for the PoNW v1 puzzle"},
+                {RPCResult::Type::BOOL, "mining_approval_required", /*optional=*/true, "Whether the next block requires a registered miner"},
                 {RPCResult::Type::STR_HEX, "registry_revision", /*optional=*/true, "SHA-256 of the current miner registry record in byte order"},
                 {RPCResult::Type::NUM, "registry_sequence", /*optional=*/true, "Sequence number of the current miner registry"},
                 {RPCResult::Type::ARR, "authorized_miners", /*optional=*/true, "Active producer public key digests", {{RPCResult::Type::STR_HEX, "", "SHA-256 in byte order"}}},
@@ -886,8 +889,8 @@ static RPCMethod getblocktemplate()
     const Consensus::Params& consensusParams = chainman.GetParams().GetConsensus();
 
     // GBT must be called with 'signet' set in the rules for signet chains
-    if (consensusParams.miner_rules && !setClientRules.contains("permissionedpow")) {
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate requires the permissionedpow rule");
+    if (consensusParams.ponw && !setClientRules.contains("ponw-v1")) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate requires the ponw-v1 rule");
     }
     if (consensusParams.signet_blocks && !setClientRules.contains("signet")) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate must be called with the signet rule set (call with {\"rules\": [\"segwit\", \"signet\"]})");
@@ -990,9 +993,16 @@ static RPCMethod getblocktemplate()
     result.pushKV("capabilities", std::move(aCaps));
 
     UniValue aRules(UniValue::VARR);
+    if (consensusParams.ponw) {
+        aRules.push_back("!ponw-v1");
+        result.pushKV("ponw_genesis", consensusParams.hashGenesisBlock.GetHex());
+    }
     if (consensusParams.miner_rules) {
-        aRules.push_back("!permissionedpow");
         const auto& registry = permissioned::ParentRegistry(*pindexPrev, *consensusParams.miner_rules);
+        const std::string rule{registry->approval_required ? "permissionedpow" : "signedpow"};
+        if (!setClientRules.contains(rule)) throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate requires the " + rule + " rule");
+        aRules.push_back("!" + rule);
+        result.pushKV("mining_approval_required", registry->approval_required);
         result.pushKV("registry_revision", HexStr(registry->revision));
         result.pushKV("registry_sequence", registry->sequence);
         UniValue ids(UniValue::VARR);

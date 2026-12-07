@@ -108,6 +108,42 @@ def check_reserve_spend(node, miner, reserve, address, payout):
     assert block["height"] == 101 and txid in block["tx"]
 
 
+def check_mining_policy(node, admins, registered, unlisted, payout, chain):
+    def request(operation):
+        template = node.template()
+        body = (producer.UPDATE + struct.pack("<Q", template["registry_sequence"] + 1)
+                + bytes.fromhex(template["registry_revision"]) + bytes([operation]))
+        digest = producer.tagged("Qbitcoin/MinerRegistry/v1", bytes.fromhex(chain)[::-1] + body)
+        return body + b"".join(bytes([i]) + admins[i][0].sign(digest) for i in (0, 1))
+
+    def submit(signer, update=None):
+        return node.rpc("submitblock", node.candidate(signer, payout, update)[1])
+
+    assert node.template()["mining_approval_required"] and "!permissionedpow" in node.template()["rules"]
+    opening = request(2)
+    assert submit(unlisted, opening) == "bad-miner-unauthorized"
+    assert submit(registered, opening[:-1]) == "bad-miner-update"
+    assert submit(registered, opening) == ""
+    assert not node.template()["mining_approval_required"] and "!signedpow" in node.template()["rules"]
+    assert submit(unlisted) == ""
+    assert submit(unlisted, opening) == "bad-miner-update"
+    node.stop()
+    node.start()
+    assert not node.template()["mining_approval_required"]
+    assert submit(unlisted, request(3)) == ""
+    closing = node.rpc("getbestblockhash")
+    assert node.template()["mining_approval_required"]
+    assert submit(unlisted) == "bad-miner-unauthorized"
+    node.rpc("invalidateblock", closing)
+    assert not node.template()["mining_approval_required"]
+    node.rpc("reconsiderblock", closing)
+    assert node.template()["mining_approval_required"]
+    node.stop()
+    node.start("-reindex-chainstate")
+    wait_tip(node, closing)
+    assert node.template()["mining_approval_required"] and submit(registered) == ""
+
+
 def check(net, directory, bins):
     directory.mkdir()
     keys = [keypair(directory, n) for n in ("a","b","c","miner","new-miner","reserve")]
@@ -187,6 +223,8 @@ def check(net, directory, bins):
         assert node.template()["registry_sequence"] == 2
         assert node.rpc("submitblock",node.candidate(new_miner[0],other)[1]) == "bad-miner-unauthorized"
         check_reserve_spend(node, miner[0], reserve[0], address, other)
+        check_mining_policy(node, admins, miner[0], new_miner[0], other, data["hash"])
+        print(f"{net}: mining policy opened, closed, reorganized and reindexed", flush=True)
         print(f"{net}: reserve spend confirmed at height 101", flush=True)
         print(f"{net}: signed genesis, allocations, producer proof, P2P, grant, revoke, reorg and restart passed",flush=True)
     finally:

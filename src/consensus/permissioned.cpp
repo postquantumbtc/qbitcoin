@@ -21,7 +21,7 @@ constexpr unsigned char GENESIS_TAG[]{"Qbitcoin/Genesis/v1"};
 constexpr std::array<unsigned char, 4> MINER_TAG{'Q','B','M',1};
 constexpr std::array<unsigned char, 4> UPDATE_TAG{'Q','B','A',1};
 constexpr size_t APPROVAL_SIZE = 1 + mldsa87::SIG_SIZE;
-constexpr size_t UPDATE_SIZE = UPDATE_TAG.size() + 8 + 32 + 1 + mldsa87::PUBKEY_SIZE + 2 * APPROVAL_SIZE;
+constexpr size_t UPDATE_PREFIX = UPDATE_TAG.size() + 8 + 32 + 1;
 
 bool Approvals(std::span<const unsigned char> data, const Rules& rules, const uint256& message)
 {
@@ -36,7 +36,7 @@ bool Approvals(std::span<const unsigned char> data, const Rules& rules, const ui
 } // namespace
 
 void InstallGenesis(Consensus::Params& params, CBlock& block, MessageStartChars& magic,
-                    const SealedGenesis& launch, uint8_t network, bool regtest)
+                    const SealedGenesis& launch, uint8_t network, bool regtest, bool open_mining)
 {
     const auto fail = [] { throw std::runtime_error("Invalid or incomplete signed Qbitcoin genesis"); };
     const auto record = ParseHex(launch.record_hex);
@@ -64,6 +64,7 @@ void InstallGenesis(Consensus::Params& params, CBlock& block, MessageStartChars&
     const auto producer = mldsa87::Commitment(miner);
     if (ids.size() != 3 || ids.contains(producer) || (allocation && (ids.contains(reserve) || reserve == producer))) fail();
     auto registry = std::make_shared<Registry>();
+    registry->approval_required = !open_mining;
     registry->revision = mldsa87::Commitment(record);
     registry->miners.insert(producer);
     if (!Approvals(approvals, *rules, registry->revision)) fail();
@@ -160,7 +161,7 @@ std::string CheckTransition(const CBlock& block, const Consensus::Params& params
     const Rules& rules = *params.miner_rules;
     const auto& cb = *block.vtx[0];
     const auto& wit = cb.vin[0].scriptWitness;
-    if (!parent || wit.size() != 3 || !parent->miners.contains(mldsa87::Commitment(wit[1]))) return "bad-miner-unauthorized";
+    if (!parent || wit.size() != 3 || (parent->approval_required && !parent->miners.contains(mldsa87::Commitment(wit[1])))) return "bad-miner-unauthorized";
     next = parent;
     size_t reserve_outputs{0};
     for (const auto& out : cb.vout) {
@@ -172,26 +173,33 @@ std::string CheckTransition(const CBlock& block, const Consensus::Params& params
         // The governance record is one canonical PUSHDATA2 after OP_RETURN.
         if (script.size() < 8 || script[0] != OP_RETURN || script[1] != OP_PUSHDATA2 ||
             !std::equal(UPDATE_TAG.begin(), UPDATE_TAG.end(), script.begin()+4)) continue;
-        if (out.nValue || next != parent || script.size() != 4 + UPDATE_SIZE ||
-            ReadLE16(script.data()+2) != UPDATE_SIZE) return "bad-miner-update";
-        const auto data = std::span{script.data()+4, UPDATE_SIZE};
-        const auto statement = data.first(UPDATE_SIZE - 2 * APPROVAL_SIZE);
+        const auto data = std::span{script}.subspan(4);
+        if (out.nValue || next != parent || data.size() < UPDATE_PREFIX || ReadLE16(script.data()+2) != data.size()) return "bad-miner-update";
+        const unsigned char op = data[44]; // Revoke, grant, open mining, require approval.
+        const size_t statement_size = UPDATE_PREFIX + (op <= 1 ? mldsa87::PUBKEY_SIZE : 0);
+        if (op > 3 || data.size() != statement_size + 2 * APPROVAL_SIZE) return "bad-miner-update";
+        const auto statement = data.first(statement_size);
         HashWriter writer = TaggedHash("Qbitcoin/MinerRegistry/v1");
         writer << params.hashGenesisBlock;
         writer.write(std::as_bytes(statement));
         const auto digest = writer.GetSHA256();
         const uint64_t seq = ReadLE64(data.data()+4);
         const uint256 previous{data.subspan(12,32)};
-        const unsigned char op = data[44];
-        const auto key = mldsa87::Commitment(data.subspan(45, mldsa87::PUBKEY_SIZE));
-        if (seq != parent->sequence + 1 || previous != parent->revision || op > 1 ||
-            parent->miners.contains(key) == (op == 1) ||
+        if (seq != parent->sequence + 1 || previous != parent->revision ||
             !Approvals(data.last(2 * APPROVAL_SIZE), rules, digest)) return "bad-miner-update";
         auto changed = std::make_shared<Registry>(*parent);
         changed->sequence = seq;
         changed->revision = digest;
-        if (op) changed->miners.insert(key);
-        else changed->miners.erase(key);
+        if (op <= 1) {
+            const auto key = mldsa87::Commitment(data.subspan(UPDATE_PREFIX, mldsa87::PUBKEY_SIZE));
+            if (parent->miners.contains(key) == (op == 1)) return "bad-miner-update";
+            if (op == 1) changed->miners.insert(key);
+            else changed->miners.erase(key);
+        } else {
+            changed->approval_required = op == 3;
+            if (changed->approval_required == parent->approval_required) return "bad-miner-update";
+        }
+        if (changed->approval_required && changed->miners.empty()) return "bad-miner-update";
         next = std::move(changed);
     }
     if (height == 1 && rules.allocation && (reserve_outputs != 1 || block.vtx.size() != 1)) return "bad-reserve-allocation";

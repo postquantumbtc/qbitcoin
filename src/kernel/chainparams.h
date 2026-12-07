@@ -165,6 +165,8 @@ public:
         };
         DeploymentOptions dep_opts{};
         std::optional<SignedGenesis> signed_genesis;
+        bool ponw{false};
+        uint32_t ponw_bits{0x207fffff};
         bool fastprune{false};
         bool enforce_bip94{false};
     };

@@ -142,6 +142,7 @@ struct Params {
      */
     bool signet_blocks{false};
     std::shared_ptr<const permissioned::Rules> miner_rules;
+    bool ponw{false}; //!< Signed experimental regtest, starting after genesis.
     std::vector<uint8_t> signet_challenge;
 
     int DeploymentHeight(BuriedDeployment dep) const

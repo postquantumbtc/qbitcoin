@@ -1653,12 +1653,13 @@ int btck_chain_contains(const btck_Chain* chain, const btck_BlockTreeEntry* entr
 
 btck_BlockHeader* btck_block_header_create(const void* raw_block_header, size_t raw_block_header_len)
 {
-    assert(raw_block_header != nullptr && raw_block_header_len == 80);
+    if (raw_block_header_len < 80 || raw_block_header_len > 80 + ponw::MAX_HEADER_EXTENSION) return nullptr;
     auto header{std::make_unique<CBlockHeader>()};
     SpanReader stream{std::span{reinterpret_cast<const std::byte*>(raw_block_header), raw_block_header_len}};
 
     try {
         stream >> *header;
+        if (!stream.empty()) return nullptr;
     } catch (...) {
         LogError("Block header decode failed.");
         return nullptr;
@@ -1710,7 +1711,9 @@ uint32_t btck_block_header_get_nonce(const btck_BlockHeader* header)
 int btck_block_header_to_bytes(const btck_BlockHeader* header, unsigned char output[80])
 {
     try {
-        SpanWriter{std::as_writable_bytes(std::span{output, 80})} << btck_BlockHeader::get(header);
+        CBlockHeader base{btck_BlockHeader::get(header)};
+        base.ponw_proof.reset();
+        SpanWriter{std::as_writable_bytes(std::span{output, 80})} << base;
         return 0;
     } catch (...) {
         return -1;

@@ -4,7 +4,9 @@
 
 #include <chain.h>
 #include <chainparams.h>
+#include <consensus/validation.h>
 #include <pow.h>
+#include <streams.h>
 #include <test/util/random.h>
 #include <test/util/common.h>
 #include <test/util/setup_common.h>
@@ -13,6 +15,59 @@
 #include <boost/test/unit_test.hpp>
 
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(ponw_header_and_target)
+{
+    auto params = CreateChainParams(*m_node.args, ChainType::REGTEST)->GetConsensus();
+    CBlockHeader header;
+    header.nBits = 0x207fffff;
+    const auto id = header.GetHash();
+    const auto legacy_size = GetSerializeSize(header);
+    auto proof = std::make_shared<ponw::Proof>();
+    proof->seal = {1, 2, 3};
+    header.ponw_proof = proof;
+    DataStream wire;
+    wire << header;
+    CBlockHeader decoded;
+    wire >> decoded;
+    BOOST_REQUIRE(decoded.ponw_proof);
+    BOOST_CHECK(decoded.GetHash() == id);
+    BOOST_CHECK(decoded.ponw_proof->seal == proof->seal);
+    BOOST_CHECK_EQUAL(legacy_size, 80U);
+    const auto weight = GetBlockWeight(CBlock{decoded});
+    CBlockHeader another{decoded};
+    auto longer = std::make_shared<ponw::Proof>(*decoded.ponw_proof);
+    longer->seal.resize(70'000, 1);
+    another.ponw_proof = std::move(longer);
+    BOOST_CHECK_EQUAL(weight, GetBlockWeight(CBlock{another}));
+    BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
+    params.ponw = true;
+    BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
+    decoded.ponw_proof.reset();
+    BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
+    DataStream oversized;
+    oversized << header.nVersion << header.hashPrevBlock << header.hashMerkleRoot << header.nTime
+              << ponw::WIRE_MARKER << header.nBits << header.nNonce << proof->product;
+    WriteCompactSize(oversized, ponw::MAX_PROOF_BYTES + 1);
+    BOOST_CHECK_THROW(oversized >> decoded, std::ios_base::failure);
+
+    params.fPowNoRetargeting = false;
+    params.fPowAllowMinDifficultyBlocks = false;
+    params.nPowTargetTimespan = 14 * 86400;
+    params.nPowTargetSpacing = 600;
+    CBlockIndex last;
+    last.nBits = 0x207fffff;
+    last.nTime = 8 * params.nPowTargetTimespan;
+    BOOST_CHECK_EQUAL(params.DifficultyAdjustmentInterval(), 2016);
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&last, last.nTime - params.nPowTargetTimespan, params), 0x207fffffU);
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&last, last.nTime, params), 0x201fffffU);
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&last, 0, params), 0x207fffffU);
+    BOOST_CHECK(PermittedDifficultyTransition(params, 2016, 0x207fffff, 0x201fffff));
+    BOOST_CHECK(!PermittedDifficultyTransition(params, 2015, 0x207fffff, 0x201fffff));
+    params.powLimit = ArithToUint256(arith_uint256{}.SetCompact(0x1f010000));
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&last, &header, params), 0x1f010000U);
+    BOOST_CHECK(PermittedDifficultyTransition(params, 1, last.nBits, 0x1f010000));
+}
 
 /* Test calculation of next difficulty target with no constraints applying */
 BOOST_AUTO_TEST_CASE(get_next_work)
@@ -36,15 +91,15 @@ BOOST_AUTO_TEST_CASE(get_next_work)
 /* Test the constraint on the upper bound for next work */
 BOOST_AUTO_TEST_CASE(get_next_work_pow_limit)
 {
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
+    const auto consensus = CreateChainParams(*m_node.args, ChainType::MAIN)->GetConsensus();
     int64_t nLastRetargetTime = 1231006505; // Block #0
     CBlockIndex pindexLast;
     pindexLast.nHeight = 2015;
     pindexLast.nTime = 1233061996;  // Block #2015
-    pindexLast.nBits = 0x1d00ffff;
-    unsigned int expected_nbits = 0x1d00ffffU;
-    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus()), expected_nbits);
-    BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
+    pindexLast.nBits = UintToArith256(consensus.powLimit).GetCompact();
+    unsigned int expected_nbits = pindexLast.nBits;
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, consensus), expected_nbits);
+    BOOST_CHECK(PermittedDifficultyTransition(consensus, pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
 }
 
 /* Test the constraint on the lower bound for actual time taken */
@@ -261,11 +316,12 @@ void sanity_check_chainparams(const ArgsManager& args, ChainType chain_type)
     BOOST_CHECK(!over);
     BOOST_CHECK(UintToArith256(consensus.powLimit) >= pow_compact);
 
-    // check max target * 4*nPowTargetTimespan doesn't overflow -- see pow.cpp:CalculateNextWorkRequired()
-    if (!consensus.fPowNoRetargeting) {
-        arith_uint256 targ_max{UintToArith256(uint256{"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"})};
-        targ_max /= consensus.nPowTargetTimespan*4;
-        BOOST_CHECK(UintToArith256(consensus.powLimit) < targ_max);
+    // A complete period at the easiest target must stay there, including on PoNW networks.
+    if (!consensus.fPowNoRetargeting && !consensus.enforce_BIP94) {
+        CBlockIndex last;
+        last.nBits = UintToArith256(consensus.powLimit).GetCompact();
+        last.nTime = consensus.nPowTargetTimespan;
+        BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&last, 0, consensus), last.nBits);
     }
 }
 

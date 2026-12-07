@@ -26,6 +26,7 @@
 #include <util/strencodings.h>
 #include <util/translation.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -47,6 +48,7 @@ static void SetupBitcoinUtilArgs(ArgsManager &argsman)
 
     argsman.AddCommand("grind", "Perform proof of work on hex header string");
     argsman.AddCommand("grindblock", "Read a getblocktemplate JSON object from stdin and mine a block for the supplied payout script");
+    argsman.AddCommand("prepareponwblock", "Build a PoNW block candidate from a mining template on stdin");
     argsman.AddCommand("sealblock", "Attach a producer signature to a solved block read from stdin");
     argsman.AddCommand("getchainparams", "Get hardcoded parameters for the selected chain");
 
@@ -158,6 +160,10 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
         strPrint = "Could not decode block header";
         return EXIT_FAILURE;
     }
+    if (header.ponw_proof) {
+        strPrint = "Use qbit mine for a PoNW block";
+        return EXIT_FAILURE;
+    }
     if (!GrindHeader(header)) {
         strPrint = "Could not satisfy difficulty target";
         return EXIT_FAILURE;
@@ -173,11 +179,11 @@ static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
 {
     bool permissioned_pow{false};
     for (const auto& rule : tmpl["rules"].get_array().getValues()) {
-        if (rule.get_str() == "!permissionedpow") {
+        if (rule.get_str() == "!permissionedpow" || rule.get_str() == "!signedpow") {
             permissioned_pow = true;
             continue;
         }
-        if (rule.get_str().starts_with("!") && rule.get_str() != "!segwit") {
+        if (rule.get_str().starts_with("!") && rule.get_str() != "!segwit" && rule.get_str() != "!ponw-v1") {
             throw std::runtime_error("Unsupported mandatory template rule: " + rule.get_str());
         }
     }
@@ -251,7 +257,7 @@ static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
     return block;
 }
 
-static int GrindBlock(const std::vector<std::string>& args, std::string& strPrint)
+static int GrindBlock(const std::vector<std::string>& args, std::string& strPrint, bool prepare_ponw = false)
 {
     if (args.size() != 1) throw std::runtime_error("Specify one ML-DSA-87 payout script");
     const auto bytes{ParseHex(args[0])};
@@ -261,7 +267,10 @@ static int GrindBlock(const std::vector<std::string>& args, std::string& strPrin
     UniValue tmpl;
     if (!tmpl.read(json)) throw std::runtime_error("Expected getblocktemplate JSON on stdin");
     CBlock block{BlockFromTemplate(tmpl, payout)};
-    if (!GrindHeader(block)) {
+    const auto& rules{tmpl["rules"].get_array().getValues()};
+    const bool ponw{std::ranges::any_of(rules, [](const auto& rule) { return rule.get_str() == "!ponw-v1"; })};
+    if (ponw != prepare_ponw) throw std::runtime_error("Use prepareponwblock for PoNW templates and grindblock for SHA-256d templates");
+    if (!ponw && !GrindHeader(block)) {
         strPrint = "Could not satisfy difficulty target";
         return EXIT_FAILURE;
     }
@@ -388,6 +397,8 @@ MAIN_FUNCTION
             ret = Grind(cmd->args, strPrint);
         } else if (cmd->command == "grindblock") {
             ret = GrindBlock(cmd->args, strPrint);
+        } else if (cmd->command == "prepareponwblock") {
+            ret = GrindBlock(cmd->args, strPrint, true);
         } else if (cmd->command == "sealblock") {
             ret = SealBlock(cmd->args, strPrint);
         } else if (cmd->command == "getchainparams") {

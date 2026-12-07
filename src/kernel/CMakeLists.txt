@@ -70,6 +70,7 @@ add_library(bitcoinkernel
   ../util/moneystr.cpp
   ../util/rbf.cpp
   ../util/signalinterrupt.cpp
+  ../util/strencodings.cpp
   ../util/syserror.cpp
   ../util/thread.cpp
   ../util/threadnames.cpp
@@ -96,6 +97,7 @@ target_link_libraries(bitcoin_crypto PRIVATE kernel_warn_interface)
 target_link_libraries(leveldb PRIVATE kernel_warn_interface)
 target_link_libraries(crc32c PRIVATE kernel_warn_interface)
 
+target_link_libraries(bitcoinkernel PRIVATE ponw_verifier)
 target_link_libraries(bitcoinkernel
   PRIVATE
     core_interface

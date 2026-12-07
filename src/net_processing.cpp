@@ -2123,6 +2123,8 @@ std::unique_ptr<PeerManager> PeerManager::make(CConnman& connman, AddrMan& addrm
                                                BanMan* banman, ChainstateManager& chainman,
                                                CTxMemPool& pool, node::Warnings& warnings, Options opts)
 {
+    // Eight maximum-size proof-bearing headers fit in a P2P message.
+    if (chainman.GetConsensus().ponw) opts.max_headers_result = std::min(opts.max_headers_result, 8U);
     return std::make_unique<PeerManagerImpl>(connman, addrman, banman, chainman, pool, warnings, opts);
 }
 
