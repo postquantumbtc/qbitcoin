@@ -132,22 +132,38 @@ BOOST_AUTO_TEST_CASE(test_assumeutxo)
 {
     const auto params = CreateChainParams(*m_node.args, ChainType::REGTEST);
 
-    // These heights don't have assumeutxo configurations associated, per the contents
-    // of kernel/chainparams.cpp.
-    std::vector<int> bad_heights{0, 100, 111, 115, 209, 211};
-
-    for (auto empty : bad_heights) {
-        const auto out = params->AssumeutxoForHeight(empty);
-        BOOST_CHECK(!out);
+    const std::vector<int> heights{110, 200, 299};
+    BOOST_CHECK(params->GetAvailableSnapshotHeights() == heights);
+    for (int height : heights) {
+        const auto by_height{params->AssumeutxoForHeight(height)};
+        BOOST_REQUIRE(by_height);
+        const auto by_hash{params->AssumeutxoForBlockhash(by_height->blockhash)};
+        BOOST_REQUIRE(by_hash);
+        BOOST_CHECK_EQUAL(by_hash->height, height);
+        BOOST_CHECK(by_hash->hash_serialized == by_height->hash_serialized);
+        BOOST_CHECK_EQUAL(by_hash->m_chain_tx_count, by_height->m_chain_tx_count);
+        BOOST_CHECK(!params->AssumeutxoForHeight(height - 1));
+        BOOST_CHECK(!params->AssumeutxoForHeight(height + 1));
     }
 
-    const auto out110 = *params->AssumeutxoForHeight(110);
-    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "86e9a1205b418b16dde3a18a78c730e30137e28466bda5dbf6b33ab8fc05447c");
-    BOOST_CHECK_EQUAL(out110.m_chain_tx_count, 111U);
+    const uint256 base{"54d68a51f40630d741f3773467fbe56b0875ac150c245968f6c78402f8732439"};
+    const auto snapshot{params->AssumeutxoForBlockhash(base)};
+    BOOST_REQUIRE(snapshot);
+    BOOST_CHECK_EQUAL(snapshot->height, 110);
+    BOOST_CHECK_EQUAL(snapshot->hash_serialized.ToString(), "1774a94cec75490983d3a67f557270de1b76f031f1a658a9f86bf736f434e644");
+    BOOST_CHECK_EQUAL(snapshot->m_chain_tx_count, 111U);
+    BOOST_CHECK(!params->AssumeutxoForBlockhash(uint256{"135eec25a6fb277884e5824e7aa7d052c4868161c99a5122170b5266f86c273d"}));
 
-    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256{"135eec25a6fb277884e5824e7aa7d052c4868161c99a5122170b5266f86c273d"});
-    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "86e9a1205b418b16dde3a18a78c730e30137e28466bda5dbf6b33ab8fc05447c");
-    BOOST_CHECK_EQUAL(out110_2.m_chain_tx_count, 111U);
+    for (auto chain : {ChainType::MAIN, ChainType::TESTNET4}) {
+        const auto public_params{CreateChainParams(*m_node.args, chain)};
+        BOOST_CHECK(public_params->GetAvailableSnapshotHeights().empty());
+        BOOST_CHECK(!public_params->AssumeutxoForBlockhash(base));
+    }
+    BOOST_CHECK(CChainParams::RegTest({.ponw = true})->GetAvailableSnapshotHeights().empty());
+    BOOST_CHECK(CChainParams::RegTest({.enforce_bip94 = true})->GetAvailableSnapshotHeights().empty());
+    CChainParams::RegTestOptions custom{};
+    custom.dep_opts.activation_heights[Consensus::DEPLOYMENT_SEGWIT] = 500;
+    BOOST_CHECK(CChainParams::RegTest(custom)->GetAvailableSnapshotHeights().empty());
 }
 
 BOOST_AUTO_TEST_CASE(block_malleation)

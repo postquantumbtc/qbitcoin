@@ -12,8 +12,9 @@
 #define BOOST_TEST_MODULE Bitcoin Kernel Test Suite
 #include <boost/test/included/unit_test.hpp>
 
-#include <test/kernel/block_data.h>
+#include <test/kernel/data/mainnet_block1.raw.h>
 #include <test/util/common.h>
+#include <test/util/regtest_blocks.h>
 
 #include <algorithm>
 #include <charconv>
@@ -32,6 +33,24 @@
 #include <vector>
 
 using namespace btck;
+using test::RegtestBlocks;
+
+class KernelMockTime
+{
+public:
+    // The mainnet fixture has the latest timestamp of the stored blocks.
+    KernelMockTime() : KernelMockTime(std::chrono::seconds{1796663768}) {}
+    explicit KernelMockTime(std::chrono::seconds timestamp) { set(timestamp); }
+    ~KernelMockTime()
+    {
+        set_mock_time(std::chrono::seconds{0});
+    }
+
+    KernelMockTime(const KernelMockTime&) = delete;
+    KernelMockTime& operator=(const KernelMockTime&) = delete;
+
+    void set(std::chrono::seconds timestamp) { set_mock_time(timestamp); }
+};
 
 std::string random_string(uint32_t length)
 {
@@ -831,10 +850,10 @@ BOOST_AUTO_TEST_CASE(btck_block_header_tests)
 
 BOOST_AUTO_TEST_CASE(btck_block)
 {
-    Block block{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[0])};
-    Block block_100{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[100])};
+    Block block{RegtestBlocks().front()};
+    Block block_100{RegtestBlocks().at(100)};
     CheckHandle(block, block_100);
-    Block block_tx{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[205])};
+    Block block_tx{RegtestBlocks().back()};
     CheckRange(block_tx.Transactions(), block_tx.CountTransactions());
     auto transactions{block_tx.Transactions()};
     auto transactions_copy{transactions};
@@ -1001,16 +1020,18 @@ void chainman_mainnet_validation_test(TestDirectory& test_directory)
         test_directory, /*reindex=*/false, /*wipe_chainstate=*/false,
         /*block_tree_db_in_memory=*/false, /*chainstate_db_in_memory=*/false, context)};
 
-    // mainnet block 1
-    auto raw_block = hex_string_to_byte_vec("010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e362990101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0704ffff001d0104ffffffff0100f2052a0100000043410496b538e853519c726a2c91e61ec11600ae1390813a627c66fb8be7947be63c52da7589379515d4e0a604f8141781e62294721166bf621e73a82cbf2342c858eeac00000000");
+    const auto raw_block{test::data::mainnet_block1};
     Block block{raw_block};
     BlockHeader header{block.GetHeader()};
-    TransactionView tx{block.GetTransaction(block.CountTransactions() - 1)};
-    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(tx.Txid().ToBytes()), "0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098");
-    BOOST_CHECK_EQUAL(header.Version(), 1);
-    BOOST_CHECK_EQUAL(header.Timestamp(), 1231469665);
-    BOOST_CHECK_EQUAL(header.Bits(), 0x1d00ffff);
-    BOOST_CHECK_EQUAL(header.Nonce(), 2573394689);
+    BOOST_REQUIRE_EQUAL(block.CountTransactions(), 1U);
+    TransactionView tx{block.GetTransaction(0)};
+    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(header.Hash().ToBytes()), "7937e1fdd1b5e9b3c14b07c81afd08f5791c4366390fea616089522126915265");
+    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(tx.Txid().ToBytes()), "cc82cf0d0f0fafc4edc64273a83b7cae6bdd8671f9e971e4be974c0911ea3bea");
+    BOOST_CHECK_EQUAL(header.Version(), 0x20000000);
+    BOOST_CHECK_EQUAL(header.Timestamp(), 1796663768);
+    BOOST_CHECK_EQUAL(header.Bits(), 0x1f01df65);
+    BOOST_CHECK_EQUAL(header.Nonce(), 48565);
+    BOOST_REQUIRE(chainman->ProcessBlockHeader(header).GetValidationMode() == ValidationMode::VALID);
     BOOST_CHECK_EQUAL(tx.CountInputs(), 1);
     Transaction tx2 = tx;
     BOOST_CHECK_EQUAL(tx2.CountInputs(), 1);
@@ -1020,31 +1041,34 @@ void chainman_mainnet_validation_test(TestDirectory& test_directory)
     auto output_counts = *(block.Transactions() | std::views::transform([](const auto& tx) {
                                return tx.CountOutputs();
                            })).begin();
-    BOOST_CHECK_EQUAL(output_counts, 1);
+    BOOST_REQUIRE_EQUAL(output_counts, 2U);
+    BOOST_CHECK_EQUAL(tx.GetOutput(0).Amount(), 1050000LL * 100000000);
 
-    validation_interface->m_expected_valid_block.emplace(raw_block);
+    validation_interface->m_expected_valid_block.emplace(raw_block.begin(), raw_block.end());
     auto ser_block{block.ToBytes()};
     check_equal(ser_block, raw_block);
     bool new_block = false;
-    BOOST_CHECK(chainman->ProcessBlock(block, &new_block));
-    BOOST_CHECK(new_block);
+    BOOST_REQUIRE(chainman->ProcessBlock(block, &new_block));
+    BOOST_REQUIRE(new_block);
 
     validation_interface->m_expected_valid_block = std::nullopt;
     new_block = false;
-    Block invalid_block{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[REGTEST_BLOCK_DATA.size() - 1])};
+    Block invalid_block{RegtestBlocks().back()};
     BOOST_CHECK(!chainman->ProcessBlock(invalid_block, &new_block));
     BOOST_CHECK(!new_block);
 
     auto chain{chainman->GetChain()};
-    BOOST_CHECK_EQUAL(chain.Height(), 1);
+    BOOST_REQUIRE_EQUAL(chain.Height(), 1);
     auto tip{chain.Entries().back()};
     auto read_block{chainman->ReadBlock(tip)};
     BOOST_REQUIRE(read_block);
     check_equal(read_block.value().ToBytes(), raw_block);
 
     // Check that we can read the previous block
-    BlockTreeEntry tip_2{*tip.GetPrevious()};
-    Block read_block_2{*chainman->ReadBlock(tip_2)};
+    auto previous{tip.GetPrevious()};
+    BOOST_REQUIRE(previous);
+    BlockTreeEntry tip_2{*previous};
+    BOOST_REQUIRE(chainman->ReadBlock(tip_2));
     BOOST_CHECK_EQUAL(chainman->ReadBlockSpentOutputs(tip_2).Count(), 0);
     BOOST_CHECK_EQUAL(chainman->ReadBlockSpentOutputs(tip).Count(), 0);
 
@@ -1122,7 +1146,7 @@ BOOST_AUTO_TEST_CASE(btck_check_block_context_free)
                           HasReason{"failed to instantiate btck object"});
 }
 
-BOOST_AUTO_TEST_CASE(btck_chainman_mainnet_tests)
+BOOST_FIXTURE_TEST_CASE(btck_chainman_mainnet_tests, KernelMockTime)
 {
     auto test_directory{TestDirectory{"mainnet_test_bitcoin_kernel"}};
     chainman_mainnet_validation_test(test_directory);
@@ -1145,7 +1169,7 @@ BOOST_AUTO_TEST_CASE(btck_block_hash_tests)
     CheckHandle(block_hash, block_hash_2);
 }
 
-BOOST_AUTO_TEST_CASE(btck_block_tree_entry_tests)
+BOOST_FIXTURE_TEST_CASE(btck_block_tree_entry_tests, KernelMockTime)
 {
     auto test_directory{TestDirectory{"block_tree_entry_test_bitcoin_kernel"}};
     auto notifications{std::make_shared<TestKernelNotifications>()};
@@ -1160,10 +1184,10 @@ BOOST_AUTO_TEST_CASE(btck_block_tree_entry_tests)
 
     // Process a couple of blocks
     for (size_t i{0}; i < 3; i++) {
-        Block block{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[i])};
+        Block block{RegtestBlocks().at(i)};
         bool new_block{false};
-        chainman->ProcessBlock(block, &new_block);
-        BOOST_CHECK(new_block);
+        BOOST_REQUIRE(chainman->ProcessBlock(block, &new_block));
+        BOOST_REQUIRE(new_block);
     }
 
     auto chain{chainman->GetChain()};
@@ -1183,7 +1207,7 @@ BOOST_AUTO_TEST_CASE(btck_block_tree_entry_tests)
 
     // Test GetPrevious
     auto prev{entry_1.GetPrevious()};
-    BOOST_CHECK(prev.has_value());
+    BOOST_REQUIRE(prev.has_value());
     BOOST_CHECK(prev.value() == entry_0);
 
     // Test GetAncestor
@@ -1192,7 +1216,7 @@ BOOST_AUTO_TEST_CASE(btck_block_tree_entry_tests)
     BOOST_CHECK(entry_2.GetAncestor(0) == entry_0);
 }
 
-BOOST_AUTO_TEST_CASE(btck_chainman_in_memory_tests)
+BOOST_FIXTURE_TEST_CASE(btck_chainman_in_memory_tests, KernelMockTime)
 {
     auto in_memory_test_directory{TestDirectory{"in-memory_test_bitcoin_kernel"}};
 
@@ -1202,11 +1226,11 @@ BOOST_AUTO_TEST_CASE(btck_chainman_in_memory_tests)
         in_memory_test_directory, /*reindex=*/false, /*wipe_chainstate=*/false,
         /*block_tree_db_in_memory=*/true, /*chainstate_db_in_memory=*/true, context)};
 
-    for (auto& raw_block : REGTEST_BLOCK_DATA) {
-        Block block{hex_string_to_byte_vec(raw_block)};
+    for (auto& raw_block : RegtestBlocks()) {
+        Block block{raw_block};
         bool new_block{false};
-        chainman->ProcessBlock(block, &new_block);
-        BOOST_CHECK(new_block);
+        BOOST_REQUIRE(chainman->ProcessBlock(block, &new_block));
+        BOOST_REQUIRE(new_block);
     }
 
     BOOST_CHECK(fs::exists(in_memory_test_directory.m_directory / "blocks"));
@@ -1216,24 +1240,28 @@ BOOST_AUTO_TEST_CASE(btck_chainman_in_memory_tests)
     BOOST_CHECK(context.interrupt());
 }
 
-BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
+BOOST_FIXTURE_TEST_CASE(btck_chainman_regtest_tests, KernelMockTime)
 {
     auto test_directory{TestDirectory{"regtest_test_bitcoin_kernel"}};
 
     auto notifications{std::make_shared<TestKernelNotifications>()};
     auto context{create_context(notifications, ChainType::REGTEST)};
+    const auto& blocks{RegtestBlocks()};
+    BOOST_REQUIRE_EQUAL(blocks.size(), 299U);
 
     {
         auto chainman{create_chainman(
             test_directory, /*reindex=*/false, /*wipe_chainstate=*/false,
             /*block_tree_db_in_memory=*/false, /*chainstate_db_in_memory=*/false, context)};
-        for (const auto& data : REGTEST_BLOCK_DATA) {
-            Block block{hex_string_to_byte_vec(data)};
+        for (const auto& data : blocks) {
+            Block block{data};
             BlockHeader header = block.GetHeader();
             BlockValidationState state = chainman->ProcessBlockHeader(header);
-            BOOST_CHECK(state.GetValidationMode() == ValidationMode::VALID);
+            BOOST_REQUIRE(state.GetValidationMode() == ValidationMode::VALID);
             BOOST_CHECK(state.GetBlockValidationResult() == BlockValidationResult::UNSET);
-            BlockTreeEntry entry{*chainman->GetBlockTreeEntry(header.Hash())};
+            auto found{chainman->GetBlockTreeEntry(header.Hash())};
+            BOOST_REQUIRE(found);
+            BlockTreeEntry entry{*found};
             BOOST_CHECK(!chainman->GetChain().Contains(entry));
             BlockTreeEntry best_entry{chainman->GetBestEntry()};
             BlockHash hash{entry.GetHash()};
@@ -1241,20 +1269,19 @@ BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
         }
     }
 
-    // Validate 206 regtest blocks in total.
     // Stop halfway to check that it is possible to continue validating starting
     // from prior state.
-    const size_t mid{REGTEST_BLOCK_DATA.size() / 2};
+    const size_t mid{blocks.size() / 2};
 
     {
         auto chainman{create_chainman(
             test_directory, /*reindex=*/false, /*wipe_chainstate=*/false,
             /*block_tree_db_in_memory=*/false, /*chainstate_db_in_memory=*/false, context)};
         for (size_t i{0}; i < mid; i++) {
-            Block block{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[i])};
+            Block block{blocks.at(i)};
             bool new_block{false};
-            BOOST_CHECK(chainman->ProcessBlock(block, &new_block));
-            BOOST_CHECK(new_block);
+            BOOST_REQUIRE(chainman->ProcessBlock(block, &new_block));
+            BOOST_REQUIRE(new_block);
         }
     }
 
@@ -1262,21 +1289,21 @@ BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
         test_directory, /*reindex=*/false, /*wipe_chainstate=*/false,
         /*block_tree_db_in_memory=*/false, /*chainstate_db_in_memory=*/false, context)};
 
-    for (size_t i{mid}; i < REGTEST_BLOCK_DATA.size(); i++) {
-        Block block{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[i])};
+    for (size_t i{mid}; i < blocks.size(); i++) {
+        Block block{blocks.at(i)};
         bool new_block{false};
-        BOOST_CHECK(chainman->ProcessBlock(block, &new_block));
-        BOOST_CHECK(new_block);
+        BOOST_REQUIRE(chainman->ProcessBlock(block, &new_block));
+        BOOST_REQUIRE(new_block);
     }
 
     auto chain = chainman->GetChain();
     auto tip = chain.Entries().back();
     auto read_block = chainman->ReadBlock(tip).value();
-    check_equal(read_block.ToBytes(), hex_string_to_byte_vec(REGTEST_BLOCK_DATA[REGTEST_BLOCK_DATA.size() - 1]));
+    check_equal(read_block.ToBytes(), blocks.back());
 
     auto tip_2 = tip.GetPrevious().value();
     auto read_block_2 = chainman->ReadBlock(tip_2).value();
-    check_equal(read_block_2.ToBytes(), hex_string_to_byte_vec(REGTEST_BLOCK_DATA[REGTEST_BLOCK_DATA.size() - 2]));
+    check_equal(read_block_2.ToBytes(), blocks[blocks.size() - 2]);
 
     Txid txid = read_block.Transactions()[0].Txid();
     Txid txid_2 = read_block_2.Transactions()[0].Txid();
@@ -1310,7 +1337,7 @@ BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
                 inputs.emplace_back(input);
                 BOOST_CHECK(point.Txid() != transaction.Txid());
                 std::optional<Transaction> tx = find_transaction(point.Txid());
-                BOOST_CHECK(tx.has_value());
+                BOOST_REQUIRE(tx.has_value());
                 BOOST_CHECK(point.Txid() == tx->Txid());
                 spent_outputs.emplace_back(tx->GetOutput(point.index()));
             }
@@ -1328,7 +1355,8 @@ BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
     BlockSpentOutputs block_spent_outputs_prev{chainman->ReadBlockSpentOutputs(*tip.GetPrevious())};
     CheckHandle(block_spent_outputs, block_spent_outputs_prev);
     CheckRange(block_spent_outputs_prev.TxsSpentOutputs(), block_spent_outputs_prev.Count());
-    BOOST_CHECK_EQUAL(block_spent_outputs.Count(), 1);
+    BOOST_REQUIRE_EQUAL(block_spent_outputs.Count(), 1U);
+    BOOST_REQUIRE_EQUAL(block_spent_outputs_prev.Count(), 1U);
 
     // Get transaction spent outputs from the last transaction in the two blocks
     TransactionSpentOutputsView transaction_spent_outputs{block_spent_outputs.GetTxSpentOutputs(block_spent_outputs.Count() - 1)};
@@ -1347,8 +1375,8 @@ BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
     // Validate coin properties
     TransactionOutputView output = coin.GetOutput();
     uint32_t coin_height = coin.GetConfirmationHeight();
-    BOOST_CHECK_EQUAL(coin_height, 143);
-    BOOST_CHECK_EQUAL(output.Amount(), 3949990974);
+    BOOST_CHECK_EQUAL(coin_height, tip_2.GetHeight());
+    BOOST_CHECK_EQUAL(output.Amount(), 4999000000LL);
 
     // Test script pubkey serialization
     auto script_pubkey = output.GetScriptPubkey();
@@ -1394,145 +1422,61 @@ BOOST_AUTO_TEST_CASE(btck_chainman_regtest_tests)
     BOOST_CHECK_THROW(chainman->ReadBlockSpentOutputs(tip), std::runtime_error);
 }
 
-// -----------------------------------------------------------------------------
-// CheckTransaction tests
-//
-// Transaction hex below is copied from src/test/data/tx_invalid.json (entries
-// marked "BADTX") and tx_valid.json. CheckTransaction performs only basic context-free
-// consensus checks and can only produce two outcomes:
-//   - VALID  (ValidationMode::VALID, TxValidationResult::UNSET)
-//   - INVALID (ValidationMode::INVALID, TxValidationResult::CONSENSUS)
-// Other TxValidationResult values are set by higher-level validation and are
-// not reachable through btck_transaction_check.
-// -----------------------------------------------------------------------------
 BOOST_AUTO_TEST_CASE(btck_transaction_check_tests)
 {
-    using namespace btck;
+    // Encoded inputs and outputs isolate each context-free rule from script verification.
+    const std::string prevout{std::string(64, '1') + "00000000"};
+    const std::string null_prevout{std::string(64, '0') + "ffffffff"};
+    const std::string input{prevout + "00ffffffff"};
+    const std::string native_script{"225220" + std::string(64, '1')};
+    const std::string zero_output{"0000000000000000" + native_script};
 
-    constexpr std::string_view valid_tx_hex{
-        "01000000010001000000000000000000000000000000000000000000000000000000000000"
-        "000000006a473044022067288ea50aa799543a536ff9306f8e1cba05b9c6b10951175b92"
-        "4f96732555ed022026d7b5265f38d21541519e4a1e55044d5b9e17e15cdbaf29ae3792e9"
-        "9e883e7a012103ba8c8b86dea131c22ab967e6dd99bdae8eff7a1f75a2c35f1f944109e3"
-        "fe5e22ffffffff010000000000000000015100000000"};
-    constexpr std::string_view no_outputs_tx_hex{
-        "01000000010001000000000000000000000000000000000000000000000000000000000000"
-        "000000006d483045022100f16703104aab4e4088317c862daec83440242411b039d14280e0"
-        "3dd33b487ab802201318a7be236672c5c56083eb7a5a195bc57a40af7923ff8545016cd3b5"
-        "71e2a601232103c40e5d339df3f30bf753e7e04450ae4ef76c9e45587d1d993bdc4cd06f06"
-        "51c7acffffffff0000000000"};
-
-    auto expect_valid = [](std::string_view hex) {
-        Transaction tx{hex_string_to_byte_vec(hex)};
-        TxValidationState st;
-        BOOST_CHECK(CheckTransaction(tx, st));
-        BOOST_CHECK(st.GetValidationMode() == ValidationMode::VALID);
-        BOOST_CHECK(st.GetTxValidationResult() == TxValidationResult::UNSET);
+    auto transaction = [](const std::string& inputs, const std::string& outputs) {
+        return Transaction{hex_string_to_byte_vec("02000000" + inputs + outputs + "00000000")};
     };
-
-    auto expect_invalid = [](std::string_view hex) {
-        Transaction tx{hex_string_to_byte_vec(hex)};
-        TxValidationState st;
-        BOOST_CHECK(!CheckTransaction(tx, st));
-        BOOST_CHECK(st.GetValidationMode() == ValidationMode::INVALID);
-        BOOST_CHECK(st.GetTxValidationResult() == TxValidationResult::CONSENSUS);
+    auto coinbase_input = [&](const std::string& script) {
+        return "01" + null_prevout + script + "ffffffff";
     };
-
-    // Valid: simple 1-in 1-out transaction (from tx_valid.json)
-    expect_valid(valid_tx_hex);
-
-    // Valid coinbase with scriptSig size 2 (from tx_valid.json)
-    expect_valid(
-        "01000000010000000000000000000000000000000000000000000000000000000000000000"
-        "ffffffff025151ffffffff010000000000000000015100000000");
-
-    // No outputs (BADTX from tx_invalid.json)
-    expect_invalid(no_outputs_tx_hex);
-
-    {
-        Transaction valid_tx{hex_string_to_byte_vec(valid_tx_hex)};
-        Transaction invalid_tx{hex_string_to_byte_vec(no_outputs_tx_hex)};
+    auto expect_valid = [](const Transaction& tx) {
         TxValidationState state;
-
-        BOOST_CHECK(btck_transaction_check(valid_tx.get(), state.get()) == 1);
+        BOOST_CHECK(CheckTransaction(tx, state));
         BOOST_CHECK(state.GetValidationMode() == ValidationMode::VALID);
         BOOST_CHECK(state.GetTxValidationResult() == TxValidationResult::UNSET);
-
-        BOOST_CHECK(btck_transaction_check(invalid_tx.get(), state.get()) == 0);
+    };
+    auto expect_invalid = [](const Transaction& tx) {
+        TxValidationState state;
+        BOOST_CHECK(!CheckTransaction(tx, state));
         BOOST_CHECK(state.GetValidationMode() == ValidationMode::INVALID);
         BOOST_CHECK(state.GetTxValidationResult() == TxValidationResult::CONSENSUS);
-    }
+    };
 
-    // Negative output (BADTX)
-    expect_invalid(
-        "01000000010001000000000000000000000000000000000000000000000000000000000000"
-        "000000006d4830450220063222cbb128731fc09de0d7323746539166544d6c1df84d867cce"
-        "a84bcc8903022100bf568e8552844de664cd41648a031554327aa8844af34b4f27397c65b9"
-        "2c04de0123210243ec37dee0e2e053a9c976f43147e79bc7d9dc606ea51010af1ac80db6b0"
-        "69e1acffffffff01ffffffffffffffff015100000000");
+    const Block tip{RegtestBlocks().back()};
+    BOOST_REQUIRE_EQUAL(tip.CountTransactions(), 2U);
+    const Transaction spend{tip.GetTransaction(1)};
+    expect_valid(spend);
+    expect_valid(Transaction{tip.GetTransaction(0)});
+    expect_valid(transaction(coinbase_input("025151"), "01" + zero_output));
 
-    // MAX_MONEY + 1 output (BADTX)
-    expect_invalid(
-        "01000000010001000000000000000000000000000000000000000000000000000000000000"
-        "000000006e493046022100e1eadba00d9296c743cb6ecc703fd9ddc9b3cd12906176a226ae"
-        "4c18d6b00796022100a71aef7d2874deff681ba6080f1b278bac7bb99c61b08a85f4311970"
-        "ffe7f63f012321030c0588dc44d92bdcbf8e72093466766fdc265ead8db64517b0c542275b"
-        "70fffbacffffffff010140075af0750700015100000000");
+    const Transaction no_outputs{transaction("01" + input, "00")};
+    expect_invalid(no_outputs);
+    expect_invalid(transaction("01" + input, "0100000000000000000151")); // Legacy OP_TRUE output
+    expect_invalid(transaction("01" + input, "01ffffffffffffffff" + native_script)); // Negative value
+    expect_invalid(transaction("01" + input, "010140075af0750700" + native_script)); // MAX_MONEY + 1
+    expect_invalid(transaction("01" + input, "020040075af0750700" + native_script + "0100000000000000" + native_script)); // Sum exceeds MAX_MONEY
+    expect_invalid(transaction("02" + input + input, "01" + zero_output)); // Duplicate inputs
+    expect_invalid(transaction(coinbase_input("0151"), "01" + zero_output)); // One-byte coinbase scriptSig
+    expect_invalid(transaction(coinbase_input("65" + std::string(202, '1')), "01" + zero_output)); // 101-byte coinbase scriptSig
+    expect_invalid(transaction("02" + null_prevout + "00ffffffff" + input, "01" + zero_output));
 
-    // MAX_MONEY output + 1 output: sum exceeds MAX_MONEY (BADTX)
-    expect_invalid(
-        "01000000010001000000000000000000000000000000000000000000000000000000000000"
-        "000000006d483045022027deccc14aa6668e78a8c9da3484fbcd4f9dcc9bb7d1b85146314b"
-        "21b9ae4d86022100d0b43dece8cfb07348de0ca8bc5b86276fa88f7f2138381128b7c36ab2"
-        "e42264012321029bb13463ddd5d2cc05da6e84e37536cb9525703cfd8f43afdb414988987a"
-        "92f6acffffffff020040075af075070001510001000000000000015100000000");
-
-    // Duplicate inputs (BADTX)
-    expect_invalid(
-        "01000000020001000000000000000000000000000000000000000000000000000000000000"
-        "000000006c47304402204bb1197053d0d7799bf1b30cd503c44b58d6240cccbdc85b6fe76d"
-        "087980208f02204beeed78200178ffc6c74237bb74b3f276bbb4098b5605d814304fe128bf"
-        "1431012321039e8815e15952a7c3fada1905f8cf55419837133bd7756c0ef14fc8dfe50c0d"
-        "eaacffffffff0001000000000000000000000000000000000000000000000000000000000000"
-        "000000006c47304402202306489afef52a6f62e90bf750bbcdf40c06f5c6b138286e6b6b8617"
-        "6bb9341802200dba98486ea68380f47ebb19a7df173b99e6bc9c681d6ccf3bde31465d1f16"
-        "b3012321039e8815e15952a7c3fada1905f8cf55419837133bd7756c0ef14fc8dfe50c0dea"
-        "acffffffff010000000000000000015100000000");
-
-    // Coinbase with scriptSig size 1: too small (BADTX)
-    expect_invalid(
-        "01000000010000000000000000000000000000000000000000000000000000000000000000"
-        "ffffffff0151ffffffff010000000000000000015100000000");
-
-    // Coinbase with scriptSig size 101: too large (BADTX)
-    expect_invalid(
-        "01000000010000000000000000000000000000000000000000000000000000000000000000"
-        "ffffffff6551515151515151515151515151515151515151515151515151515151515151515151"
-        "515151515151515151515151515151515151515151515151515151515151515151515151515151"
-        "51515151515151515151515151515151515151515151515151515151ffffffff01000000000000"
-        "0000015100000000");
-
-    // Null prevout in non-coinbase: two inputs, one is null (BADTX)
-    expect_invalid(
-        "01000000020000000000000000000000000000000000000000000000000000000000000000"
-        "ffffffff00ffffffff000100000000000000000000000000000000000000000000000000000000"
-        "00000000000000ffffffff010000000000000000015100000000");
+    // The C API resets the validation state on each call.
+    TxValidationState state;
+    BOOST_CHECK_EQUAL(btck_transaction_check(no_outputs.get(), state.get()), 0);
+    BOOST_CHECK(state.GetValidationMode() == ValidationMode::INVALID);
+    BOOST_CHECK(state.GetTxValidationResult() == TxValidationResult::CONSENSUS);
+    BOOST_CHECK_EQUAL(btck_transaction_check(spend.get(), state.get()), 1);
+    BOOST_CHECK(state.GetValidationMode() == ValidationMode::VALID);
+    BOOST_CHECK(state.GetTxValidationResult() == TxValidationResult::UNSET);
 }
-
-class KernelMockTime
-{
-public:
-    explicit KernelMockTime(std::chrono::seconds timestamp) { set(timestamp); }
-    ~KernelMockTime()
-    {
-        set_mock_time(std::chrono::seconds{0});
-    }
-
-    KernelMockTime(const KernelMockTime&) = delete;
-    KernelMockTime& operator=(const KernelMockTime&) = delete;
-
-    void set(std::chrono::seconds timestamp) { set_mock_time(timestamp); }
-};
 
 BOOST_AUTO_TEST_CASE(btck_set_mock_time_tests)
 {
@@ -1549,7 +1493,7 @@ BOOST_AUTO_TEST_CASE(btck_set_mock_time_tests)
         test_directory, /*reindex=*/false, /*wipe_chainstate=*/false,
         /*block_tree_db_in_memory=*/true, /*chainstate_db_in_memory=*/true, context)};
 
-    Block block{hex_string_to_byte_vec(REGTEST_BLOCK_DATA[0])};
+    Block block{RegtestBlocks().front()};
     BlockHeader header{block.GetHeader()};
     const std::chrono::seconds block_time{header.Timestamp()};
 

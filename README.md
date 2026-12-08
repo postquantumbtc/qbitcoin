@@ -117,6 +117,8 @@ These commands use the environment directly. For Aden, use the same `--network a
 
 Each network has its own genesis block. You can check your local genesis with `./qcli getblockhash 0` on Mainnet or `./qcli --network aden getblockhash 0` on Aden. [Expected genesis hashes](https://github.com/postquantumbtc/qbitcoin/blob/main/doc/qbitcoin-networks.md)
 
+Mainnet and Aden nodes validate from genesis. The default regtest network includes three AssumeUTXO checkpoints for testing snapshot loading and background validation. [AssumeUTXO guide](doc/assumeutxo.md)
+
 ## Mine with Apple Neural Engine
 
 Use a synchronized node, a receiving address on the selected network and a compatible Apple silicon Mac running macOS 15 or later. In the mining terminal, install the Python dependencies and the local RISC Zero prover runtime. The macOS archive includes the compiled Qbitcoin prover. [RISC Zero installation](https://dev.risczero.com/api/zkvm/install)
@@ -161,9 +163,11 @@ Mainnet and Aden each pay **1,050,000 QBIT** in block 1 to the project reserve, 
 From the source checkout, use CMake 3.22 or newer, a C compiler, a C++20 compiler, Rust with Cargo, and Python 3.10 or newer.
 
 ```bash
-cmake -S . -B build -DENABLE_IPC=OFF -DBUILD_TESTS=ON -DBUILD_UTIL=ON
-cmake --build build --parallel --target qbitd qbit-cli qbit-util test_qbit
-build/bin/test_qbit --run_test=argsman_tests,mldsa87_tests
+cmake -S . -B build -DENABLE_IPC=OFF -DBUILD_TESTS=ON -DBUILD_UTIL=ON -DBUILD_KERNEL_LIB=ON
+cmake --build build --parallel --target qbitd qbit-cli qbit-util test_qbit test_kernel
+build/bin/test_kernel
+build/bin/test_qbit --run_test=argsman_tests,mldsa87_tests,reserve_tests,pow_tests,validation_tests,validation_chainstatemanager_tests
+python3 test/functional/feature_assumeutxo.py --configfile=build/test/config.ini
 python3 test/functional/feature_qbitcoin_mldsa87.py --configfile=build/test/config.ini
 ```
 

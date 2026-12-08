@@ -451,6 +451,22 @@ public:
             const auto limit{DeriveTarget(opts.ponw_bits, consensus.powLimit)};
             if (!limit || limit->GetCompact() != opts.ponw_bits) throw std::runtime_error("Invalid PoNW regtest compact target");
             SetNeuralWork(consensus, pchMessageStart, opts.ponw_bits);
+        } else if (!opts.enforce_bip94 && opts.dep_opts.activation_heights.empty() && opts.dep_opts.version_bits_parameters.empty()) {
+            // Snapshots of the default regtest fixture in src/test/util/data/regtest_blocks.raw.
+            m_assumeutxo_data = {
+                {.height = 110,
+                 .hash_serialized = AssumeutxoHash{uint256{"1774a94cec75490983d3a67f557270de1b76f031f1a658a9f86bf736f434e644"}},
+                 .m_chain_tx_count = 111,
+                 .blockhash = uint256{"54d68a51f40630d741f3773467fbe56b0875ac150c245968f6c78402f8732439"}},
+                {.height = 200,
+                 .hash_serialized = AssumeutxoHash{uint256{"8c8094102fa1ff66fda0047af6d889b8975d8b9846a580bd5897a310463e823b"}},
+                 .m_chain_tx_count = 201,
+                 .blockhash = uint256{"62cf01e4f474ff93edddf47e6c6f4caefe1d6a5aa27111525c092c251e5ba464"}},
+                {.height = 299,
+                 .hash_serialized = AssumeutxoHash{uint256{"a7514aaf3472e53a5ff4e5ac4f32c4b035c9e40364bbb5908eb05b8d83c527c6"}},
+                 .m_chain_tx_count = 302,
+                 .blockhash = uint256{"76585552c162b6f51c37c4f119bd13dcc9e73ddb1d5a309bc804de5935b1871e"}},
+            };
         }
 
         fDefaultConsistencyChecks = true;

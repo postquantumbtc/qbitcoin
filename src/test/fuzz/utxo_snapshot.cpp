@@ -76,8 +76,11 @@ void initialize_chain()
     if constexpr (!INVALID) {
         RegisterReachabilityGoal(UTXO_SNAPSHOT_ACTIVATION_SUCCEEDS);
     }
-    const auto params{CreateChainParams(ArgsManager{}, ChainType::REGTEST)};
-    static const auto chain{CreateBlockChain(2 * COINBASE_MATURITY, *params)};
+    static const auto chain = [] {
+        std::vector<std::shared_ptr<CBlock>> blocks;
+        for (int height = 1; height <= 2 * COINBASE_MATURITY; ++height) blocks.push_back(ReadRegtestBlock(height));
+        return blocks;
+    }();
     g_chain = &chain;
     FakeNodeClock node_clock{chain.back()->Time()};
 
@@ -110,10 +113,10 @@ void utxo_snapshot_fuzz(FuzzBufferType buffer)
 {
     SeedRandomStateForTest(SeedRand::ZEROS);
     FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
-    FakeNodeClock node_clock{ConsumeTime(fuzzed_data_provider, /*min=*/1296688602)}; // regtest genesis block timestamp
     auto& setup{*g_setup};
     bool dirty_chainman{false}; // Reuse the global chainman, but reset it when it is dirty
     auto& chainman{*setup.m_node.chainman};
+    FakeNodeClock node_clock{ConsumeTime(fuzzed_data_provider, chainman.GetParams().GenesisBlock().nTime)};
 
     const auto snapshot_path = gArgs.GetDataDirNet() / "fuzzed_snapshot.dat";
 

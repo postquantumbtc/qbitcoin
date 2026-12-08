@@ -1306,6 +1306,15 @@ void ImportBlocks(ChainstateManager& chainman, std::span<const fs::path> import_
         (void)chainman.LoadGenesisBlock();
     }
 
+    // An external file may start with a child of genesis. On a fresh datadir
+    // genesis is already indexed, but must be active before indexing its children.
+    if (!import_paths.empty() && WITH_LOCK(chainman.GetMutex(), return chainman.ActiveTip() == nullptr)) {
+        if (auto result = chainman.ActivateBestChains(); !result) {
+            chainman.GetNotifications().fatalError(util::ErrorString(result));
+            return;
+        }
+    }
+
     // -loadblock=
     for (const fs::path& path : import_paths) {
         AutoFile file{fsbridge::fopen(path, "rb")};

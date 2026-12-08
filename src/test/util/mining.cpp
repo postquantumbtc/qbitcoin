@@ -18,13 +18,13 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
+#include <streams.h>
 #include <sync.h>
-#include <test/util/script.h>
+#include <test/util/regtest_blocks.h>
 #include <uint256.h>
 #include <util/check.h>
 #include <validation.h>
 #include <validationinterface.h>
-#include <versionbits.h>
 
 #include <cstdint>
 #include <memory>
@@ -42,41 +42,13 @@ COutPoint generatetoaddress(const NodeContext& node, const std::string& address)
     });
 }
 
-std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const CChainParams& params)
+std::shared_ptr<CBlock> ReadRegtestBlock(size_t height)
 {
-    std::vector<std::shared_ptr<CBlock>> ret{total_height};
-    auto time{params.GenesisBlock().nTime};
-    // NOTE: here `height` does not correspond to the block height but the block height - 1.
-    for (size_t height{0}; height < total_height; ++height) {
-        CBlock& block{*(ret.at(height) = std::make_shared<CBlock>())};
-
-        CMutableTransaction coinbase_tx;
-        coinbase_tx.nLockTime = static_cast<uint32_t>(height);
-        coinbase_tx.vin = {
-            CTxIn{
-                COutPoint{},
-                CScript{} << (height + 1) << OP_0, // Always include OP_0 as a dummy extraNonce.
-                CTxIn::MAX_SEQUENCE_NONFINAL,      // Make sure timelock is enforced.
-            },
-        };
-        coinbase_tx.vout = {
-            CTxOut{GetBlockSubsidy(height + 1, params.GetConsensus()), P2WSH_OP_TRUE},
-        };
-        block.vtx = {MakeTransactionRef(std::move(coinbase_tx))};
-
-        block.nVersion = VERSIONBITS_LAST_OLD_BLOCK_VERSION;
-        block.hashPrevBlock = (height >= 1 ? *ret.at(height - 1) : params.GenesisBlock()).GetHash();
-        block.hashMerkleRoot = BlockMerkleRoot(block);
-        block.nTime = ++time;
-        block.nBits = params.GenesisBlock().nBits;
-        block.nNonce = 0;
-
-        while (!CheckProofOfWork(block.GetHash(), block.nBits, params.GetConsensus())) {
-            ++block.nNonce;
-            assert(block.nNonce);
-        }
-    }
-    return ret;
+    SpanReader reader{test::RegtestBlocks().at(height - 1)};
+    auto block = std::make_shared<CBlock>();
+    reader >> TX_WITH_WITNESS(*block);
+    assert(reader.empty());
+    return block;
 }
 
 void SwitchBlockParent(CBlock& block, const CBlockIndex& parent, uint32_t new_time, const Consensus::Params& params)

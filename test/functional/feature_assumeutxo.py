@@ -4,7 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test for assumeutxo, a means of quickly bootstrapping a node using
 a serialized version of the UTXO set at a certain height, which corresponds
-to a hash that has been compiled into bitcoind.
+to a hash that has been compiled into Qbitcoin Core.
 
 The assumeutxo value generated and used here is committed to in
 `CRegTestParams::m_assumeutxo_data` in `src/kernel/chainparams.cpp`.
@@ -12,8 +12,15 @@ The assumeutxo value generated and used here is committed to in
 import contextlib
 
 from dataclasses import dataclass
-from test_framework.blocktools import (
-        create_block,
+from test_framework.assumeutxo import (
+    FIXTURE_MOCKTIME,
+    PAYOUT_ADDRESS,
+    SNAPSHOT_BLOCK,
+    SNAPSHOT_HASH,
+    SNAPSHOT_HEIGHT,
+    fixture_blocks,
+    load_fixture,
+    sign_fixture_spend,
 )
 from test_framework.compressor import (
     compress_amount,
@@ -41,11 +48,8 @@ from test_framework.util import (
     sha256sum_file,
     try_rpc,
 )
-from test_framework.wallet import (
-    getnewdestination,
-    MiniWallet,
-)
 from test_framework.blocktools import (
+    create_block,
     N_BITS,
     TARGET,
     nbits_str,
@@ -53,7 +57,7 @@ from test_framework.blocktools import (
 )
 
 START_HEIGHT = 199
-SNAPSHOT_BASE_HEIGHT = 299
+SNAPSHOT_BASE_HEIGHT = SNAPSHOT_HEIGHT
 FINAL_HEIGHT = 399
 COMPLETE_IDX = {'synced': True, 'best_block_height': FINAL_HEIGHT}
 
@@ -62,6 +66,7 @@ class AssumeutxoTest(BitcoinTestFramework):
 
     def set_test_params(self):
         """Use the pregenerated, deterministic chain up to height 199."""
+        self.setup_clean_chain = True
         self.num_nodes = 4
         self.rpc_timeout = 120
         self.extra_args = [
@@ -74,8 +79,12 @@ class AssumeutxoTest(BitcoinTestFramework):
     def setup_network(self):
         """Start with the nodes disconnected so that one can generate a snapshot
         including blocks the other hasn't yet seen."""
-        self.add_nodes(4)
-        self.start_nodes(extra_args=self.extra_args)
+        for args in self.extra_args:
+            args.extend(["-conf=bitcoin.conf", f"-mocktime={FIXTURE_MOCKTIME}"])
+        self.add_nodes(self.num_nodes, self.extra_args)
+        self.start_nodes()
+        for node in self.nodes:
+            load_fixture(node, START_HEIGHT)
 
     def test_invalid_snapshot_scenarios(self, valid_snapshot_path):
         self.log.info("Test different scenarios of loading invalid snapshot files")
@@ -104,7 +113,7 @@ class AssumeutxoTest(BitcoinTestFramework):
         invalid_magics = [
             # magic, name, real
             [MAGIC_BYTES["mainnet"], "main", True],
-            [MAGIC_BYTES["testnet4"], "testnet4", True],
+            [MAGIC_BYTES["aden"], "aden", True],
             [MAGIC_BYTES["signet"], "signet", True],
             [0x00000000.to_bytes(4, 'big'), "", False],
             [0xffffffff.to_bytes(4, 'big'), "", False],
@@ -139,12 +148,12 @@ class AssumeutxoTest(BitcoinTestFramework):
         self.log.info("  - snapshot file with alternated but parsable UTXO data results in different hash")
         cases = [
             # (content, offset, wrong_hash, custom_message)
-            [b"\xff" * 32, 0, "43bb0fcc50f3789d50ce41891810bbc571d549a32e2bbaabfc036f73ae2a23f9", None],  # wrong outpoint hash
-            [(2).to_bytes(1, "little"), 32, None, "Bad snapshot data after deserializing 2 coins."],  # wrong txid coins count
+            [b"\xff" * 32, 0, "25c4a5715309ae67787b15e35ad9e34545cb731c7d4d187a80584c462bfb0115", None],  # wrong outpoint hash
+            [(2).to_bytes(1, "little"), 32, None, "Bad snapshot format or truncated snapshot after deserializing 1 coins."],  # wrong txid coins count
             [b"\xfd\xff\xff", 32, None, "Mismatch in coins count in snapshot metadata and actual snapshot data"],  # txid coins count exceeds coins left
-            [b"\x01", 33, "0b0e96fd9a556157a68d9e6fe6e2c7562169c730347565ce0725032f824bea34", None],  # wrong outpoint index
-            [b"\x83", 34, "52084c732f760fbcfb804d854815a9145111e93d7c7f3f7bfcb0ade1ea4f6b99", None],  # wrong coin code VARINT
-            [b"\x80", 34, "c1a1308fcf04cbb14fc777467eb5e98e77a921b66eac4ad47877d0b6ed7b15b1", None],  # another wrong coin code
+            [b"\x01", 33, "8d8fd3d1877ade7101424afdf6939c227159b152aa694197077adcba0e37e389", None],  # wrong outpoint index
+            [b"\x83", 34, "03710ec123d92e896a0f115f5bb6ec14c6f62d06d7ac431690ab579ff03dbd6b", None],  # wrong coin code VARINT
+            [b"\x80", 34, "c85a0893f7e0c03957e8168a651391546b85d42ec566947a3903aa959c216069", None],  # another wrong coin code
             [b"\x84\x58", 34, None, "Bad snapshot data after deserializing 0 coins"],  # wrong coin case with height 364 and coinbase 0
             [
                 # compressed txout value + scriptpubkey
@@ -163,12 +172,12 @@ class AssumeutxoTest(BitcoinTestFramework):
                 f.write(content)
                 f.write(valid_snapshot_contents[(5 + 2 + 4 + 32 + 8 + offset + len(content)):])
 
-            msg = custom_message if custom_message is not None else f"Bad snapshot content hash: expected 106b2c56233e378a824cf0d5ff2be42ed32c72f1605c9be288d00942908a40ac, got {wrong_hash}."
+            msg = custom_message if custom_message is not None else f"Bad snapshot content hash: expected {SNAPSHOT_HASH}, got {wrong_hash}."
             expected_error(msg)
 
     def test_headers_not_synced(self, valid_snapshot_path):
         for node in self.nodes[1:]:
-            msg = "Unable to load UTXO snapshot: The base block header (0c552ced4721c249a389eb9b08cb8da261cd46f0e7b5f9d064d48f3113406853) must appear in the headers chain. Make sure all headers are syncing, and call loadtxoutset again."
+            msg = f"Unable to load UTXO snapshot: The base block header ({SNAPSHOT_BLOCK}) must appear in the headers chain. Make sure all headers are syncing, and call loadtxoutset again."
             assert_raises_rpc_error(-32603, msg, node.loadtxoutset, valid_snapshot_path)
 
     def test_invalid_chainstate_scenarios(self):
@@ -195,11 +204,11 @@ class AssumeutxoTest(BitcoinTestFramework):
         self.start_node(0)
 
     def test_invalid_mempool_state(self, dump_output_path):
-        self.log.info("Test bitcoind should fail when mempool not empty.")
+        self.log.info("Test qbitd should fail when mempool not empty.")
         node=self.nodes[2]
-        tx = MiniWallet(node).send_self_transfer(from_node=node)
-
-        assert tx['txid'] in node.getrawmempool()
+        prev_tx = node.getblock(node.getblockhash(2), 2)["tx"][0]
+        txid = node.sendrawtransaction(sign_fixture_spend(node, prev_tx, {PAYOUT_ADDRESS: 49.99}))
+        assert txid in node.getrawmempool()
 
         # Attempt to load the snapshot on Node 2 and expect it to fail
         msg = "Unable to load UTXO snapshot: Can't activate a snapshot when mempool not empty"
@@ -208,13 +217,13 @@ class AssumeutxoTest(BitcoinTestFramework):
         self.restart_node(2, extra_args=self.extra_args[2])
 
     def test_invalid_file_path(self):
-        self.log.info("Test bitcoind should fail when file path is invalid.")
+        self.log.info("Test qbitd should fail when file path is invalid.")
         node = self.nodes[0]
         path = node.datadir_path / node.chain / "invalid" / "path"
         assert_raises_rpc_error(-8, "Couldn't open file {} for reading.".format(path), node.loadtxoutset, path)
 
     def test_snapshot_with_less_work(self, dump_output_path):
-        self.log.info("Test bitcoind should fail when snapshot has less accumulated work than this node.")
+        self.log.info("Test qbitd should fail when snapshot has less accumulated work than this node.")
         node = self.nodes[0]
         msg = "Unable to load UTXO snapshot: Population failed: Work does not exceed active chainstate."
         assert_raises_rpc_error(-32603, msg, node.loadtxoutset, dump_output_path)
@@ -228,7 +237,7 @@ class AssumeutxoTest(BitcoinTestFramework):
             block_hash = node.getblockhash(height)
             node.invalidateblock(block_hash)
             assert_equal(node.getblockcount(), height - 1)
-            msg = "Unable to load UTXO snapshot: The base block header (0c552ced4721c249a389eb9b08cb8da261cd46f0e7b5f9d064d48f3113406853) is part of an invalid chain."
+            msg = f"Unable to load UTXO snapshot: The base block header ({SNAPSHOT_BLOCK}) is part of an invalid chain."
             assert_raises_rpc_error(-32603, msg, node.loadtxoutset, dump_output_path)
             node.reconsiderblock(block_hash)
 
@@ -240,7 +249,7 @@ class AssumeutxoTest(BitcoinTestFramework):
 
         self.log.info("Check importing a snapshot where current chain-tip is not an ancestor of the snapshot block but has less work")
         # Generate a divergent chain in n3 up to 298
-        self.generate(n3, nblocks=99, sync_fun=self.no_op)
+        self.generatetoaddress(n3, 99, PAYOUT_ADDRESS, sync_fun=self.no_op)
         assert_equal(n3.getblockcount(), SNAPSHOT_BASE_HEIGHT - 1)
 
         # Try importing the snapshot and assert its success
@@ -306,6 +315,8 @@ class AssumeutxoTest(BitcoinTestFramework):
             self.cleanup_folder(node.chain_path)
             self.start_node(node.index, extra_args=self.extra_args[node.index])
 
+        assert ibd_node.getblockchaininfo()["initialblockdownload"]
+
         # Sync-up headers chain on snapshot_node to load snapshot
         headers_provider_conn = snapshot_node.add_p2p_connection(P2PInterface())
         headers_provider_conn.wait_for_getheaders()
@@ -364,7 +375,7 @@ class AssumeutxoTest(BitcoinTestFramework):
         forking_node.invalidateblock(forking_node.getblockhash(fork_point + 1))
 
         self.log.info("Mine one more block than original chain to make the new chain have most work")
-        self.generate(forking_node, nblocks=(forking_node_old_height - fork_point) + 1, sync_fun=self.no_op)
+        self.generatetoaddress(forking_node, forking_node_old_height - fork_point + 1, PAYOUT_ADDRESS, sync_fun=self.no_op)
         assert int(forking_node.getblockchaininfo()['chainwork'], 16) > forking_node_old_chainwork
 
         self.log.info("Snapshot node should reorg to the most-work chain without the snapshot block")
@@ -404,8 +415,6 @@ class AssumeutxoTest(BitcoinTestFramework):
         n2 = self.nodes[2]
         n3 = self.nodes[3]
 
-        self.mini_wallet = MiniWallet(n0)
-
         # Mock time for a deterministic chain
         for n in self.nodes:
             n.setmocktime(n.getblockheader(n.getbestblockhash())['time'])
@@ -414,24 +423,19 @@ class AssumeutxoTest(BitcoinTestFramework):
         # but that n1 and n2 don't yet see.
         assert_equal(n0.getblockcount(), START_HEIGHT)
         blocks = {START_HEIGHT: Block(n0.getbestblockhash(), 1, START_HEIGHT + 1)}
-        for i in range(100):
-            block_tx = 1
-            if i % 3 == 0:
-                self.mini_wallet.send_self_transfer(from_node=n0)
-                block_tx += 1
-            self.generate(n0, nblocks=1, sync_fun=self.no_op)
-            height = n0.getblockcount()
-            hash = n0.getbestblockhash()
-            blocks[height] = Block(hash, block_tx, blocks[height-1].chain_tx + block_tx)
-            if i == 4:
+        for height, raw_block in enumerate(fixture_blocks()[START_HEIGHT:], start=START_HEIGHT + 1):
+            assert_equal(n0.submitblock(raw_block), None)
+            block_hash = n0.getbestblockhash()
+            block_tx = len(n0.getblock(block_hash)["tx"])
+            blocks[height] = Block(block_hash, block_tx, blocks[height - 1].chain_tx + block_tx)
+            if height == START_HEIGHT + 5:
                 # Create a stale block that forks off the main chain before the snapshot.
                 temp_invalid = n0.getbestblockhash()
                 n0.invalidateblock(temp_invalid)
-                stale_hash = self.generateblock(n0, output="raw(aaaa)", transactions=[], sync_fun=self.no_op)["hash"]
+                stale_hash = self.generateblock(n0, output=PAYOUT_ADDRESS, transactions=[], sync_fun=self.no_op)["hash"]
                 n0.invalidateblock(stale_hash)
                 n0.reconsiderblock(temp_invalid)
                 stale_block = n0.getblock(stale_hash, 0)
-
 
         self.log.info("-- Testing assumeutxo + some indexes + pruning")
 
@@ -467,16 +471,15 @@ class AssumeutxoTest(BitcoinTestFramework):
         assert_equal(n0.getblockchaininfo()["blocks"], SNAPSHOT_BASE_HEIGHT)
 
         def check_dump_output(output):
-            assert_equal(
-                output['txoutset_hash'],
-                "106b2c56233e378a824cf0d5ff2be42ed32c72f1605c9be288d00942908a40ac")
+            assert_equal(output["base_hash"], SNAPSHOT_BLOCK)
+            assert_equal(output["txoutset_hash"], SNAPSHOT_HASH)
             assert_equal(output["nchaintx"], blocks[SNAPSHOT_BASE_HEIGHT].chain_tx)
 
         check_dump_output(dump_output)
 
         # Mine more blocks on top of the snapshot that n1 hasn't yet seen. This
         # will allow us to test n1's sync-to-tip on top of a snapshot.
-        self.generate(n0, nblocks=100, sync_fun=self.no_op)
+        self.generatetoaddress(n0, 100, PAYOUT_ADDRESS, sync_fun=self.no_op)
 
         assert_equal(n0.getblockcount(), FINAL_HEIGHT)
         assert_equal(n1.getblockcount(), START_HEIGHT)
@@ -499,7 +502,7 @@ class AssumeutxoTest(BitcoinTestFramework):
         dump_output4 = n0.dumptxoutset(path='utxos4.dat', rollback=prev_snap_height)
         assert_equal(
             dump_output4['txoutset_hash'],
-            "147d1789e3e29a62e3e15b80078b50603afb5e1e70ea07001c94666afbde38df")
+            "bd5dbc708d44aa14c538b76d94d51cb1c024320a9ea17d09403e2251d24919cd")
         assert_not_equal(sha256sum_file(dump_output['path']), sha256sum_file(dump_output4['path']))
 
         # Use a hash instead of a height
@@ -642,10 +645,7 @@ class AssumeutxoTest(BitcoinTestFramework):
         spend_coin_blockhash = n1.getblockhash(START_HEIGHT + 1)
         assert_raises_rpc_error(-1, "Block not available (not fully downloaded)", n1.getblock, spend_coin_blockhash)
         prev_tx = n0.getblock(spend_coin_blockhash, 3)['tx'][0]
-        prevout = {"txid": prev_tx['txid'], "vout": 0, "scriptPubKey": prev_tx['vout'][0]['scriptPubKey']['hex']}
-        privkey = n0.get_deterministic_priv_key().key
-        raw_tx = n1.createrawtransaction([prevout], {getnewdestination()[2]: 24.99})
-        signed_tx = n1.signrawtransactionwithkey(raw_tx, [privkey], [prevout])['hex']
+        signed_tx = sign_fixture_spend(n1, prev_tx, {PAYOUT_ADDRESS: 24.99})
         signed_txid = tx_from_hex(signed_tx).txid_hex
 
         assert n1.gettxout(prev_tx['txid'], 0) is not None

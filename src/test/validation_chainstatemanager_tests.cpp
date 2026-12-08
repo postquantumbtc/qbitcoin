@@ -15,8 +15,10 @@
 #include <test/util/chainstate.h>
 #include <test/util/common.h>
 #include <test/util/logging.h>
+#include <test/util/mining.h>
 #include <test/util/random.h>
 #include <test/util/setup_common.h>
+#include <test/util/time.h>
 #include <test/util/validation.h>
 #include <uint256.h>
 #include <util/byte_units.h>
@@ -39,8 +41,30 @@ BOOST_FIXTURE_TEST_SUITE(validation_chainstatemanager_tests, TestingSetup)
 
 //! Basic tests for ChainstateManager.
 //!
+struct RegtestChainSetup : TestingSetup {
+    FakeNodeClock m_clock{ReadRegtestBlock(299)->Time()};
+    std::vector<CTransactionRef> m_coinbase_txns;
+
+    explicit RegtestChainSetup(TestOpts opts = {}) : TestingSetup{ChainType::REGTEST, std::move(opts)}
+    {
+        loadBlocks(COINBASE_MATURITY);
+    }
+
+    void loadBlocks(int count)
+    {
+        for (int i = 0; i < count; ++i) {
+            const auto block{ReadRegtestBlock(1 + m_coinbase_txns.size())};
+            bool is_new{false};
+            BOOST_REQUIRE(m_node.chainman->ProcessNewBlock(block, true, true, &is_new));
+            BOOST_REQUIRE(is_new);
+            m_coinbase_txns.push_back(block->vtx.front());
+        }
+        m_node.validation_signals->SyncWithValidationInterfaceQueue();
+    }
+};
+
 //! First create a legacy (IBD) chainstate, then create a snapshot chainstate.
-BOOST_FIXTURE_TEST_CASE(chainstatemanager, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(chainstatemanager, RegtestChainSetup)
 {
     ChainstateManager& manager = *m_node.chainman;
 
@@ -61,7 +85,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager, TestChain100Setup)
     BOOST_CHECK_EQUAL(&active_chain, &c1.m_chain);
 
     // Get to a valid assumeutxo tip (per chainparams);
-    mineBlocks(10);
+    loadBlocks(10);
     BOOST_CHECK_EQUAL(WITH_LOCK(manager.GetMutex(), return manager.ActiveHeight()), 110);
     auto active_tip = WITH_LOCK(manager.GetMutex(), return manager.ActiveTip());
     auto exp_tip = c1.m_chain.Tip();
@@ -105,7 +129,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager, TestChain100Setup)
     BOOST_CHECK_EQUAL(&active_chain2, &c2.m_chain);
 
     BOOST_CHECK_EQUAL(WITH_LOCK(manager.GetMutex(), return manager.ActiveHeight()), 110);
-    mineBlocks(1);
+    loadBlocks(1);
     BOOST_CHECK_EQUAL(WITH_LOCK(manager.GetMutex(), return manager.ActiveHeight()), 111);
     BOOST_CHECK_EQUAL(WITH_LOCK(manager.GetMutex(), return c1.m_chain.Height()), 110);
 
@@ -128,7 +152,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_delete_chainstate_no_mempool, ChainTes
 }
 
 //! Test rebalancing the caches associated with each chainstate.
-BOOST_FIXTURE_TEST_CASE(chainstatemanager_rebalance_caches, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(chainstatemanager_rebalance_caches, RegtestChainSetup)
 {
     ChainstateManager& manager = *m_node.chainman;
 
@@ -180,7 +204,12 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_rebalance_caches, TestChain100Setup)
     BOOST_CHECK_EQUAL(c2.m_coinsdb_cache_size_bytes, size_t(max_cache * 0.95));
 }
 
-BOOST_FIXTURE_TEST_CASE(chainstatemanager_ibd_exit_after_loading_blocks, ChainTestingSetup)
+struct MinWorkSetup : ChainTestingSetup {
+    // Exercise both sides of the work threshold on a chain that starts at zero.
+    MinWorkSetup() : ChainTestingSetup{ChainType::REGTEST, {.minimum_chain_work = 1}} {}
+};
+
+BOOST_FIXTURE_TEST_CASE(chainstatemanager_ibd_exit_after_loading_blocks, MinWorkSetup)
 {
     CBlockIndex tip;
     ChainstateManager& chainman{*Assert(m_node.chainman)};
@@ -218,22 +247,9 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_ibd_exit_after_loading_blocks, ChainTe
     }
 }
 
-struct SnapshotTestSetup : TestChain100Setup {
-    // Run with coinsdb on the filesystem to support, e.g., moving invalidated
-    // chainstate dirs to "*_invalid".
-    //
-    // Note that this means the tests run considerably slower than in-memory DB
-    // tests, but we can't otherwise test this functionality since it relies on
-    // destructive filesystem operations.
-    SnapshotTestSetup() : TestChain100Setup{
-                              {},
-                              {
-                                  .coins_db_in_memory = false,
-                                  .block_tree_db_in_memory = false,
-                              },
-                          }
-    {
-    }
+struct SnapshotTestSetup : RegtestChainSetup {
+    // Keep the databases on disk to exercise snapshot recovery across restarts.
+    SnapshotTestSetup() : RegtestChainSetup{{.coins_db_in_memory = false, .block_tree_db_in_memory = false}} {}
 
     std::tuple<Chainstate*, Chainstate*> SetupSnapshot()
     {
@@ -274,7 +290,7 @@ struct SnapshotTestSetup : TestChain100Setup {
         // Mine 10 more blocks, putting at us height 110 where a valid assumeutxo value can
         // be found.
         constexpr int snapshot_height = 110;
-        mineBlocks(10);
+        loadBlocks(10);
         initial_size += 10;
         initial_total_coins += 10;
 
@@ -336,7 +352,8 @@ struct SnapshotTestSetup : TestChain100Setup {
                 *Assert(chainman.CurrentChainstate().m_from_snapshot_blockhash));
         }
 
-        const auto& au_data = ::Params().AssumeutxoForHeight(snapshot_height);
+        const auto& au_data = chainman.GetParams().AssumeutxoForHeight(snapshot_height);
+        BOOST_REQUIRE(au_data);
         const CBlockIndex* tip = WITH_LOCK(chainman.GetMutex(), return chainman.ActiveTip());
 
         {
@@ -379,7 +396,7 @@ struct SnapshotTestSetup : TestChain100Setup {
 
         // Mine some new blocks on top of the activated snapshot chainstate.
         constexpr size_t new_coins{100};
-        mineBlocks(new_coins);  // Defined in TestChain100Setup.
+        loadBlocks(new_coins);
 
         {
             LOCK(::cs_main);
@@ -482,7 +499,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_activate_snapshot, SnapshotTestSetup)
 //!   chainstate only contains fully validated blocks and the other chainstate contains all blocks,
 //!   except those marked assume-valid, because those entries don't HAVE_DATA.
 //!
-BOOST_FIXTURE_TEST_CASE(chainstatemanager_loadblockindex, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(chainstatemanager_loadblockindex, RegtestChainSetup)
 {
     ChainstateManager& chainman = *Assert(m_node.chainman);
     Chainstate& cs1 = chainman.ActiveChainstate();
@@ -496,7 +513,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_loadblockindex, TestChain100Setup)
 
     // Mine to height 120, past the hardcoded regtest assumeutxo snapshot at
     // height 110
-    mineBlocks(20);
+    loadBlocks(20);
 
     CBlockIndex* validated_tip{nullptr};
     CBlockIndex* assumed_base{nullptr};
@@ -609,7 +626,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_loadblockindex, TestChain100Setup)
     BOOST_CHECK_EQUAL(cs2.setBlockIndexCandidates.size(), num_indexes - last_assumed_valid_idx + 1);
 }
 
-BOOST_FIXTURE_TEST_CASE(loadblockindex_invalid_descendants, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(loadblockindex_invalid_descendants, RegtestChainSetup)
 {
     LOCK(Assert(m_node.chainman)->GetMutex());
     // consider the chain of blocks grand_parent <- parent <- child
@@ -636,7 +653,7 @@ BOOST_FIXTURE_TEST_CASE(loadblockindex_invalid_descendants, TestChain100Setup)
 
 //! Verify that ReconsiderBlock clears failure flags for the target block, its ancestors, and descendants,
 //! but not for sibling forks that diverge from a shared ancestor.
-BOOST_FIXTURE_TEST_CASE(invalidate_block_and_reconsider_fork, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(invalidate_block_and_reconsider_fork, RegtestChainSetup)
 {
     ChainstateManager& chainman = *Assert(m_node.chainman);
     Chainstate& chainstate = chainman.ActiveChainstate();
@@ -660,9 +677,9 @@ BOOST_FIXTURE_TEST_CASE(invalidate_block_and_reconsider_fork, TestChain100Setup)
     BlockValidationState state;
     BOOST_REQUIRE(chainstate.InvalidateBlock(state, block99));
     BOOST_REQUIRE(WITH_LOCK(cs_main, return chainman.ActiveChain().Tip()) == block98);
-    CScript coinbase_script = CScript() << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG;
+    const auto& payout{m_coinbase_txns.front()->vout.front().scriptPubKey};
     for (int i = 0; i < 2; ++i) {
-        CreateAndProcessBlock({}, coinbase_script);
+        MineBlock(m_node, {.coinbase_output_script = payout});
     }
     const CBlockIndex* fork_block99;
     const CBlockIndex* fork_block100;
@@ -784,7 +801,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_init, SnapshotTestSetup)
 
     BOOST_TEST_MESSAGE(
         "Ensure we can mine blocks on top of the initialized snapshot chainstate");
-    mineBlocks(10);
+    loadBlocks(10);
     {
         LOCK(chainman_restarted.GetMutex());
         BOOST_CHECK_EQUAL(chainman_restarted.ActiveHeight(), 220);
@@ -878,7 +895,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_completion, SnapshotTestSetup
 
     BOOST_TEST_MESSAGE(
         "Ensure we can mine blocks on top of the \"new\" IBD chainstate");
-    mineBlocks(10);
+    loadBlocks(10);
     {
         LOCK(chainman_restarted.GetMutex());
         BOOST_CHECK_EQUAL(chainman_restarted.ActiveHeight(), 220);
@@ -949,7 +966,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_completion_hash_mismatch, Sna
 
     BOOST_TEST_MESSAGE(
         "Ensure we can mine blocks on top of the \"new\" IBD chainstate");
-    mineBlocks(10);
+    loadBlocks(10);
     {
         LOCK(::cs_main);
         BOOST_CHECK_EQUAL(chainman_restarted.ActiveHeight(), 220);

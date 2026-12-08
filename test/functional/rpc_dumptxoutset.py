@@ -5,6 +5,7 @@
 """Test the generation of UTXO snapshots using `dumptxoutset`.
 """
 
+from test_framework.assumeutxo import FIXTURE_MOCKTIME, PAYOUT_ADDRESS, load_fixture
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -18,6 +19,7 @@ class DumptxoutsetTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 1
+        self.extra_args = [["-conf=bitcoin.conf", f"-mocktime={FIXTURE_MOCKTIME}"]]
 
     def test_dumptxoutset_with_fork(self):
         node = self.nodes[0]
@@ -30,7 +32,7 @@ class DumptxoutsetTest(BitcoinTestFramework):
         node.invalidateblock(invalid_block)
         # Reset mocktime to not regenerate the same blockhash
         node.setmocktime(0)
-        self.generate(node, 2)
+        self.generatetoaddress(node, 2, PAYOUT_ADDRESS)
 
         # Move back on to actual main chain
         node.reconsiderblock(invalid_block)
@@ -54,7 +56,7 @@ class DumptxoutsetTest(BitcoinTestFramework):
         node = self.nodes[0]
         mocktime = node.getblockheader(node.getblockhash(0))['time'] + 1
         node.setmocktime(mocktime)
-        self.generate(node, COINBASE_MATURITY)
+        load_fixture(node, COINBASE_MATURITY)
 
         FILENAME = 'txoutset.dat'
         out = node.dumptxoutset(FILENAME, "latest")
@@ -65,18 +67,17 @@ class DumptxoutsetTest(BitcoinTestFramework):
         assert_equal(out['coins_written'], 100)
         assert_equal(out['base_height'], 100)
         assert_equal(out['path'], str(expected_path))
-        # Blockhash should be deterministic based on mocked time.
+        # Pin the base block and the complete serialized regtest snapshot.
         assert_equal(
             out['base_hash'],
-            '220aee93f0f5409631f35488898258f0930952bd620063cb4d7d87f7c28a8f50')
+            '6a98ed47a46846834cbf54d6a00b7ddf3cf0f2a91a515d5730fe454c3c81399b')
 
-        # UTXO snapshot hash should be deterministic based on mocked time.
         assert_equal(
             sha256sum_file(str(expected_path)).hex(),
-            'e8c59b1bc1f19061c67eb7a392f4ea17eea83af58646ea2909e270546699c36c')
+            'b5b202e392562862ab7601f6ba588aecd4428559ce3a2b00e1fa230eb4483df9')
 
         assert_equal(
-            out['txoutset_hash'], '771d773b5c27b6f35f598ce764652a2cf28fbc268341eb1827844e416c629c7d')
+            out["txoutset_hash"], node.gettxoutsetinfo("hash_serialized_3")["hash_serialized_3"])
         assert_equal(out['nchaintx'], 101)
 
         # Specifying a path to an existing or invalid file will fail.

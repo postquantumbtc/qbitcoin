@@ -88,7 +88,7 @@ MAGIC_BYTES = {
     "testnet4": bytes.fromhex("8a016449"),
     "aden": bytes.fromhex("8a016449"),
     "regtest": bytes.fromhex("58765d8f"),
-    "signet": b"\x0a\x03\xcf\x40",
+    "signet": bytes.fromhex("610a1f8e"),
 }
 
 def sha256(s):

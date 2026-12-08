@@ -20,10 +20,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev libboost-test-dev libevent-dev libsqlite3-dev
       - name: Build test binaries
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DBUILD_TESTS=ON
-          cmake --build build --parallel 3 --target qbitd qbit-cli qbit-util test_qbit
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DBUILD_TESTS=ON -DBUILD_UTIL_CHAINSTATE=ON
+          cmake --build build --parallel 3 --target qbitd qbit-cli qbit-util bitcoin-chainstate test_qbit test_kernel
       - name: Test chain selection, signatures, wallet transactions and mining
         run: |
           build/bin/test_qbit --run_test=argsman_tests,mldsa87_tests,reserve_tests,pow_tests --log_level=error
           cargo test --release --locked --manifest-path src/ponw/Cargo.toml -p qbit-ponw-verifier --target-dir build/src/ponw/cargo
           python3 test/functional/feature_qbitcoin_mldsa87.py --configfile=build/test/config.ini
+      - name: Test kernel block processing
+        run: build/bin/test_kernel --log_level=error
+      - name: Test AssumeUTXO validation, wallet recovery and reindexing
+        run: |
+          build/bin/test_qbit --run_test=validation_tests,validation_chainstatemanager_tests --log_level=error
+          for test in rpc_dumptxoutset feature_assumeutxo wallet_assumeutxo tool_bitcoin_chainstate; do
+            python3 "test/functional/$test.py" --configfile=build/test/config.ini
+          done

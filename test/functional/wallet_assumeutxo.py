@@ -5,10 +5,17 @@
 """Test for assumeutxo wallet related behavior.
 See feature_assumeutxo.py for background.
 """
-from test_framework.address import address_to_scriptpubkey
+from test_framework.assumeutxo import (
+    FIXTURE_MOCKTIME,
+    PAYOUT_ADDRESS,
+    SNAPSHOT_HASH,
+    SNAPSHOT_HEIGHT,
+    fixture_blocks,
+    load_fixture,
+    sign_fixture_spend,
+)
 from test_framework.descriptors import descsum_create
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.messages import COIN
 from test_framework.util import (
     assert_equal,
     assert_greater_than,
@@ -16,11 +23,9 @@ from test_framework.util import (
     dumb_sync_blocks,
     ensure_for,
 )
-from test_framework.wallet import MiniWallet
-from test_framework.wallet_util import get_generate_key
 
 START_HEIGHT = 199
-SNAPSHOT_BASE_HEIGHT = 299
+SNAPSHOT_BASE_HEIGHT = SNAPSHOT_HEIGHT
 FINAL_HEIGHT = 399
 
 
@@ -30,6 +35,7 @@ class AssumeutxoTest(BitcoinTestFramework):
 
     def set_test_params(self):
         """Use the pregenerated, deterministic chain up to height 199."""
+        self.setup_clean_chain = True
         self.num_nodes = 4
         self.rpc_timeout = 120
         self.extra_args = [
@@ -42,11 +48,15 @@ class AssumeutxoTest(BitcoinTestFramework):
     def setup_network(self):
         """Start with the nodes disconnected so that one can generate a snapshot
         including blocks the other hasn't yet seen."""
+        for args in self.extra_args:
+            args.extend(["-conf=bitcoin.conf", f"-mocktime={FIXTURE_MOCKTIME}", "-keypool=8"])
         self.add_nodes(self.num_nodes, self.extra_args)
         self.start_nodes()
+        for node in self.nodes:
+            load_fixture(node, START_HEIGHT)
 
-    def import_descriptor(self, node, wallet_name, key, timestamp):
-        import_request = [{"desc": descsum_create("pkh(" + key.pubkey + ")"),
+    def import_descriptor(self, node, wallet_name, commitment, timestamp):
+        import_request = [{"desc": descsum_create(f"mldsa87({commitment})"),
                            "timestamp": timestamp,
                            "label": "Descriptor import test"}]
         wrpc = node.get_wallet_rpc(wallet_name)
@@ -94,7 +104,7 @@ class AssumeutxoTest(BitcoinTestFramework):
         self.complete_background_validation(n3)
         # After background sync, pruneheight is reset to 0, so mine 200 blocks
         # and prune the chain again
-        self.generate(n3, nblocks=200, sync_fun=self.no_op)
+        self.generatetoaddress(n3, 200, PAYOUT_ADDRESS, sync_fun=self.no_op)
         assert_equal(n3.pruneblockchain(FINAL_HEIGHT), 298)  # 298 is the height of the last block pruned (pruneheight 299)
         error_message = "Wallet loading failed. Prune: last wallet synchronisation goes beyond pruned data. You need to -reindex (download the whole blockchain again in case of a pruned node)"
         # This backup (backup_w2.dat) was created at height 199, so it can't be restored in a node with a pruneheight of 299
@@ -120,8 +130,6 @@ class AssumeutxoTest(BitcoinTestFramework):
         n2 = self.nodes[2]
         n3 = self.nodes[3]
 
-        self.mini_wallet = MiniWallet(n0)
-
         # Mock time for a deterministic chain
         for n in self.nodes:
             n.setmocktime(n.getblockheader(n.getbestblockhash())['time'])
@@ -142,11 +150,8 @@ class AssumeutxoTest(BitcoinTestFramework):
         # though, we have to ferry over the new headers to n1 so that it
         # isn't waiting forever to see the header of the snapshot's base block
         # while disconnected from n0.
-        for i in range(100):
-            if i % 3 == 0:
-                self.mini_wallet.send_self_transfer(from_node=n0)
-            self.generate(n0, nblocks=1, sync_fun=self.no_op)
-            newblock = n0.getblock(n0.getbestblockhash(), 0)
+        for newblock in fixture_blocks()[START_HEIGHT:]:
+            assert_equal(n0.submitblock(newblock), None)
 
             # make n1 aware of the new header, but don't give it the block.
             n1.submitheader(newblock)
@@ -170,21 +175,19 @@ class AssumeutxoTest(BitcoinTestFramework):
             f"Creating a UTXO snapshot at height {SNAPSHOT_BASE_HEIGHT}")
         dump_output = n0.dumptxoutset('utxos.dat', "latest")
 
-        assert_equal(
-            dump_output['txoutset_hash'],
-            "106b2c56233e378a824cf0d5ff2be42ed32c72f1605c9be288d00942908a40ac")
-        assert_equal(dump_output["nchaintx"], 334)
+        assert_equal(dump_output["txoutset_hash"], SNAPSHOT_HASH)
+        assert_equal(dump_output["nchaintx"], 302)
         assert_equal(n0.getblockchaininfo()["blocks"], SNAPSHOT_BASE_HEIGHT)
 
         # Mine more blocks on top of the snapshot that n1 hasn't yet seen. This
         # will allow us to test n1's sync-to-tip on top of a snapshot.
-        w_skp = address_to_scriptpubkey(w_address)
-        w2_skp = address_to_scriptpubkey(w2_address)
         for i in range(100):
             if i % 3 == 0:
-                self.mini_wallet.send_to(from_node=n0, scriptPubKey=w_skp, amount=1 * COIN)
-                self.mini_wallet.send_to(from_node=n0, scriptPubKey=w2_skp, amount=10 * COIN)
-            self.generate(n0, nblocks=1, sync_fun=self.no_op)
+                # Each payment spends a distinct matured 50 QBIT fixture coinbase.
+                prev_tx = n0.getblock(n0.getblockhash(2 + i), 2)["tx"][0]
+                payment = sign_fixture_spend(n0, prev_tx, {w_address: 1, w2_address: 10, PAYOUT_ADDRESS: 38.9999})
+                n0.sendrawtransaction(payment)
+            self.generatetoaddress(n0, 1, PAYOUT_ADDRESS, sync_fun=self.no_op)
 
         assert_equal(n0.getblockcount(), FINAL_HEIGHT)
         assert_equal(n1.getblockcount(), START_HEIGHT)
@@ -214,17 +217,17 @@ class AssumeutxoTest(BitcoinTestFramework):
         self.log.info("Test loading descriptors during background sync")
         wallet_name = "w1"
         n1.createwallet(wallet_name, disable_private_keys=True)
-        key = get_generate_key()
+        commitment = "11" * 32
         block_info = n1.getblockchaininfo()
         time = block_info["time"]
         def expected_rescan_error(timestamp):
             return f"Rescan failed for descriptor with timestamp {timestamp}. There was an error reading a block from time {time}, which is after or within 7200 seconds of key creation, and could contain transactions pertaining to the desc. As a result, transactions and coins using this desc may not appear in the wallet. This error is likely caused by an in-progress assumeutxo background sync. Check logs or getchainstates RPC for assumeutxo background sync progress and try again later."
         timestamp = 0
-        result = self.import_descriptor(n1, wallet_name, key, timestamp)
+        result = self.import_descriptor(n1, wallet_name, commitment, timestamp)
         assert_equal(result[0]['error']['code'], -1)
         assert_equal(result[0]['error']['message'], expected_rescan_error(timestamp))
         now_timestamp = block_info["mediantime"]
-        result = self.import_descriptor(n1, wallet_name, get_generate_key(), "now")
+        result = self.import_descriptor(n1, wallet_name, "22" * 32, "now")
         assert_equal(result[0]['error']['code'], -1)
         assert_equal(result[0]['error']['message'], expected_rescan_error(now_timestamp))
 
@@ -279,7 +282,7 @@ class AssumeutxoTest(BitcoinTestFramework):
 
         self.log.info("Ensuring descriptors can be loaded after background sync")
         n1.loadwallet(wallet_name)
-        result = self.import_descriptor(n1, wallet_name, key, timestamp)
+        result = self.import_descriptor(n1, wallet_name, commitment, timestamp)
         assert_equal(result[0]['success'], True)
 
         self.test_restore_wallet_pruneheight(n3)

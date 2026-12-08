@@ -21,6 +21,11 @@ add_library(test_util STATIC EXCLUDE_FROM_ALL
   $<$<BOOL:${ENABLE_WALLET}>:${PROJECT_SOURCE_DIR}/src/wallet/test/util.cpp>
 )
 
+include(TargetDataSources)
+target_raw_data_sources(test_util NAMESPACE test::data
+  data/regtest_blocks.raw
+)
+
 target_link_libraries(test_util
   PRIVATE
     core_interface
