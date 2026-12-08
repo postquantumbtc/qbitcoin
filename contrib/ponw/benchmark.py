@@ -1,7 +1,6 @@
 """Check deterministic ANE results and measure complete nonce attempts on this device."""
 import argparse
 import json
-import math
 import struct
 import time
 
@@ -10,11 +9,9 @@ import numpy as np
 from miner import NeuralEngine, operands, sha, tagged
 
 
-def initial_bits(rate, proof_seconds):
-    """Calibrate one serial miner to a 600-second interval, including proof latency."""
-    if proof_seconds >= 600:
-        return None
-    attempts = max(1.0, rate * (600 - proof_seconds))
+def initial_bits(rate):
+    """Calibrate one serial miner to a 600-second interval, at the measured attempt rate."""
+    attempts = max(1.0, rate * 600)
     numerator, denominator = attempts.as_integer_ratio()
     target = min(((1 << 256) * denominator) // numerator - 1, 0x7fffff << 232)
     size = (target.bit_length() + 7) // 8
@@ -28,12 +25,9 @@ def initial_bits(rate, proof_seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--attempts", type=int, default=128)
-    parser.add_argument("--proof-seconds", type=float, help="Measured time to prove a winning product")
     args = parser.parse_args()
     if args.attempts < 1:
         parser.error("--attempts must be positive")
-    if args.proof_seconds is not None and (not math.isfinite(args.proof_seconds) or args.proof_seconds < 0):
-        parser.error("--proof-seconds must be a finite, nonnegative number")
     engine = NeuralEngine()
     for seed, digest in [
         (bytes(range(32)), "4697f3605b1e409f902a23ed4bdb9d7658886a6c61230436ede572f2cdb1c34c"),
@@ -64,8 +58,7 @@ def main():
     result = dict(attempts=args.attempts, attempts_per_second=rate,
                   ane_p95_ms=float(np.percentile(mining, 95)) / 1e6,
                   cpu_replay_p95_ms=float(np.percentile(replay, 95)) / 1e6)
-    if args.proof_seconds is not None:
-        result.update(proof_seconds=args.proof_seconds, initial_bits=initial_bits(rate, args.proof_seconds))
+    result["initial_bits"] = initial_bits(rate)
     print(json.dumps(result))
 
 

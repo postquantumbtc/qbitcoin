@@ -142,13 +142,7 @@ static inline int32_t GetTransactionWeight(const CTransaction& tx)
 }
 static inline int64_t GetBlockWeight(const CBlock& block)
 {
-    auto weight{::GetSerializeSize(TX_NO_WITNESS(block)) * (WITNESS_SCALE_FACTOR - 1) + ::GetSerializeSize(TX_WITH_WITNESS(block))};
-    if (block.ponw_proof) {
-        // Different valid STARKs for one block ID must have the same weight.
-        const auto size = block.ponw_proof->seal.size();
-        weight += (ponw::MAX_HEADER_EXTENSION - (4 + 32 + GetSizeOfCompactSize(size) + size)) * WITNESS_SCALE_FACTOR;
-    }
-    return weight;
+    return ::GetSerializeSize(TX_NO_WITNESS(block)) * (WITNESS_SCALE_FACTOR - 1) + ::GetSerializeSize(TX_WITH_WITNESS(block));
 }
 static inline int64_t GetTransactionInputWeight(const CTxIn& txin)
 {

@@ -34,7 +34,7 @@ public:
     uint32_t nTime;
     uint32_t nBits;
     uint32_t nNonce;
-    ponw::ProofRef ponw_proof;
+    ponw::ProductRef ponw_product;
 
     CBlockHeader()
     {
@@ -56,7 +56,7 @@ public:
         nTime = 0;
         nBits = 0;
         nNonce = 0;
-        ponw_proof.reset();
+        ponw_product.reset();
     }
 
     bool IsNull() const

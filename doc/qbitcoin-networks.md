@@ -7,18 +7,18 @@ The public networks are mainnet and Aden. A machine selects the same slug and ob
 | Mainnet | `main` | `qbc1z…` | 9333 | 9332 | 8788 |
 | Aden | `aden` | `aden1z…` | 49333 | 49332 | 8789 |
 
-| Network | Expected block 0 hash |
-| --- | --- |
-| `main` | `00004ab8e6840c366d7133e7ae63108fdc0e4509bb291567c6a660d8597e987b` |
-| `aden` | `0000f5cc13cce0e1e4151a3b6b3d147d82719c0ddce6b8eed45fa375726e70dd` |
+| Network | Expected block 0 hash | P2P message start (wire hex) |
+| --- | --- | --- |
+| `main` | `0000072e42966adef84443a521477bfa0113e1c6329d1248aef34836b37d7d10` | `36b75eef` |
+| `aden` | `0001480589d1675d1b28aca2f2e5e624d2b322f1609b177476ae1fae0794c0d6` | `ca648ab7` |
 
 Core accepts `-chain=main` or `-chain=aden`. The CLI accepts `--network main` or `--network aden`. The Explorer publishes the same slug in `meta.network` and `data.chain` on its network endpoint. Compare `getblockhash 0` with the configured hash before accepting deposits. [Chain parameters](../src/kernel/chainparams.cpp) · [RPC ports and disk paths](../src/chainparamsbase.cpp)
 
 ## Starting from genesis
 
-Mainnet and Aden each have a fixed genesis that commits to the network name and its project reserve. The genesis hash and P2P message identifier distinguish the networks. Starting at height 1, every block must carry the deterministic matrix product commitment and its RISC Zero STARK. Anyone can submit work. A full node verifies it on a CPU.
+Mainnet and Aden each have a fixed genesis that commits to the network name and its project reserve. The genesis hash and P2P message identifier distinguish the networks. Starting at height 1, every block must carry the 32-byte commitment to the deterministic matrix product. Anyone can submit work. A full node recalculates the product on a CPU and checks the difficulty target.
 
-Core stores the new chain and wallets in `main-ponw-v1/` or `aden-ponw-v1/` under the base data directory. The configuration sections are `[main]` and `[aden]`. The hosted wallet and Explorer select the network independently. [Wallet integration](qbitcoin-integration.md)
+Core stores the new chain and wallets in `main-ponw-v2/` or `aden-ponw-v2/` under the base data directory. An explicit `-walletdir` can keep existing wallets outside the chain directory. With the node stopped, keep the original wallet directory or restore a wallet backup when switching networks. Preserve the keys and addresses before cleaning old chain data. The configuration sections are `[main]` and `[aden]`. The hosted wallet and Explorer select the network independently. [Wallet integration](qbitcoin-integration.md)
 
 On both mainnet and Aden, block 1 pays exactly 1,050,000 QBIT to the project reserve. The first possible spend is in block 101. From height 2 the subsidy starts at 50 QBIT. It halves at multiples of 210,000 blocks subject to a 19,950,000 QBIT mining budget. At height 924,032 the subsidy becomes zero. Miners can still claim transaction fees. Aden uses its own project reserve address. Genesis creates no spendable output on either network.
 

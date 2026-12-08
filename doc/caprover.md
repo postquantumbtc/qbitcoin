@@ -77,7 +77,7 @@ Verify `GET /healthz` on the wallet and web service and `GET /api/v1/network` on
 
 ## Mine on the operator's PC
 
-The Apple silicon Mac requests a template, searches for a winning matrix product on its Neural Engine, proves the product and submits the block to Core. Your address receives ordinary mining rewards. Block 1 pays the corresponding network’s reserve. The miner checks its submitted block hash against the active chain and requests fresh work if the block lands on a side chain. Set up the mining environment from the [Core mining guide](../README.md#mine-with-apple-neural-engine).
+The Apple silicon Mac requests a template, searches for a winning matrix product on its Neural Engine and submits the block with its product commitment to Core. Your address receives ordinary mining rewards. Block 1 pays the corresponding network’s reserve. The miner checks its submitted block hash against the active chain and requests fresh work if the block lands on a side chain. Set up the mining environment from the [Core mining guide](../README.md#mine-with-apple-neural-engine).
 
 For operator-owned PCs, use an SSH alias that can execute Docker commands on the host running the CapRover task. SSH transports the RPC requests. The cookie stays inside the container. Use the recipient's own Aden address from Wallet Generator or Core. The public fixture addresses in the integration guide are only for testing.
 

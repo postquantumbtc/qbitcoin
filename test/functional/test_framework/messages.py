@@ -84,9 +84,9 @@ TX_MIN_STANDARD_VERSION = 1
 TX_MAX_STANDARD_VERSION = 3
 
 MAGIC_BYTES = {
-    "mainnet": bytes.fromhex("95a29d51"),
-    "testnet4": bytes.fromhex("8a016449"),
-    "aden": bytes.fromhex("8a016449"),
+    "mainnet": bytes.fromhex("36b75eef"),
+    "testnet4": bytes.fromhex("ca648ab7"),
+    "aden": bytes.fromhex("ca648ab7"),
     "regtest": bytes.fromhex("58765d8f"),
     "signet": bytes.fromhex("610a1f8e"),
 }

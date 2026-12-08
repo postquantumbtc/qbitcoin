@@ -11,7 +11,7 @@ import time
 from hashlib import sha256
 
 ROOT = Path(__file__).resolve().parents[2]
-GBT_RULES = '{"rules":["segwit","ponw-v1"]}'
+GBT_RULES = '{"rules":["segwit","ponw-v2"]}'
 
 
 def freeport():
@@ -86,13 +86,13 @@ def check(directory, bins, replay):
     try:
         node.start()
         peer.start()
-        expect_rpc_error(node, "ponw-v1", "getblocktemplate", '{"rules":["segwit"]}')
+        expect_rpc_error(node, "ponw-v2", "getblocktemplate", '{"rules":["segwit"]}')
         genesis = node.rpc("getblockhash", 0)
         template = json.loads(node.rpc("getblocktemplate", GBT_RULES))
         assert template["reserve_script"] == "5220" + "11" * 32
         assert template["coinbasevalue"] == 1_050_000 * 100_000_000
         assert template["transactions"] == []
-        assert {r for r in template["rules"] if r.startswith("!")} == {"!segwit", "!ponw-v1"}
+        assert {r for r in template["rules"] if r.startswith("!")} == {"!segwit", "!ponw-v2"}
         wrong = dict(template)
         del wrong["reserve_script"]
         candidate = subprocess.check_output(
@@ -116,7 +116,7 @@ def check(directory, bins, replay):
         block = node.rpc("getblock", tip, 0)
         header = node.rpc("getblockheader", tip, "false")
         assert block.startswith(header) and block_id(block) == tip
-        assert len(header) > 168 and peer.rpc("getblockcount") == "0"
+        assert len(header) == 116 * 2 and peer.rpc("getblockcount") == "0"
         (directory / "header.hex").write_text(header)
         (directory / "block.hex").write_text(block)
 
@@ -125,7 +125,7 @@ def check(directory, bins, replay):
         assert peer.rpc("submitblock", corrupt + block[len(header):]) == "bad-ponw-proof"
         legacy = header[:144] + header[152:168]
         expect_rpc_error(peer, "bad-ponw-proof", "submitheader", legacy)
-        # Replay the receipt with another nonce while keeping the known parent.
+        # Replay the matrix commitment with another nonce while keeping the known parent.
         wrong_nonce = header[:160] + f"{int(header[160:162], 16) ^ 1:02x}" + header[162:]
         expect_rpc_error(peer, "bad-ponw-proof", "submitheader", wrong_nonce)
         bad_target = header[:152] + "00" * 4 + header[160:]

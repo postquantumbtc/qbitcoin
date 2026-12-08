@@ -32,8 +32,7 @@ def main():
         package = Path(tmp) / name
         binaries = package / "bin"
         binaries.mkdir(parents=True)
-        programs = PROGRAMS + (("qbit-ponw-prove",) if args.platform == "macos-arm64" else ())
-        for program in programs:
+        for program in PROGRAMS:
             candidates = list((args.build / "bin").rglob(program + suffix))
             if len(candidates) != 1:
                 raise RuntimeError(f"Expected one {program} executable, found {len(candidates)}")

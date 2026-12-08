@@ -729,7 +729,7 @@ static RPCMethod getblocktemplate()
                 {RPCResult::Type::STR, "bits", "compressed target of next block"},
                 {RPCResult::Type::NUM, "height", "The height of the next block"},
                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
-                {RPCResult::Type::STR_HEX, "ponw_genesis", /*optional=*/true, "Genesis block hash for the PoNW v1 puzzle"},
+                {RPCResult::Type::STR_HEX, "ponw_genesis", /*optional=*/true, "Genesis block hash for the PoNW v2 puzzle"},
                 {RPCResult::Type::STR_HEX, "reserve_script", /*optional=*/true, "Mandatory payout script for block one on this network"},
                 {RPCResult::Type::STR_HEX, "default_witness_commitment", /*optional=*/true, "a valid witness commitment for the unmodified block template"},
             }},
@@ -885,8 +885,8 @@ static RPCMethod getblocktemplate()
     const Consensus::Params& consensusParams = chainman.GetParams().GetConsensus();
 
     // GBT must be called with 'signet' set in the rules for signet chains
-    if (consensusParams.ponw && !setClientRules.contains("ponw-v1")) {
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate requires the ponw-v1 rule");
+    if (consensusParams.ponw && !setClientRules.contains("ponw-v2")) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate requires the ponw-v2 rule");
     }
     if (consensusParams.signet_blocks && !setClientRules.contains("signet")) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate must be called with the signet rule set (call with {\"rules\": [\"segwit\", \"signet\"]})");
@@ -990,7 +990,7 @@ static RPCMethod getblocktemplate()
 
     UniValue aRules(UniValue::VARR);
     if (consensusParams.ponw) {
-        aRules.push_back("!ponw-v1");
+        aRules.push_back("!ponw-v2");
         result.pushKV("ponw_genesis", consensusParams.hashGenesisBlock.GetHex());
     }
     if (pindexPrev->nHeight == 0 && !consensusParams.project_reserve_script.empty()) {

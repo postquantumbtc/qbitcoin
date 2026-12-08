@@ -5,7 +5,7 @@
 
 #include <pow.h>
 #include <hash.h>
-#include <ponw/verify.h>
+#include <ponw/matrix.h>
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -173,13 +173,13 @@ bool CheckHeaderProofOfWork(const CBlockHeader& header, const Consensus::Params&
 {
     const auto id{header.GetHash()};
     if (!params.ponw) {
-        return !header.ponw_proof && CheckProofOfWork(id, header.nBits, params);
+        return !header.ponw_product && CheckProofOfWork(id, header.nBits, params);
     }
     // Chain initialization checks the pinned genesis header against its SHA-256d target.
-    if (id == params.hashGenesisBlock) return !header.ponw_proof;
-    if (!header.ponw_proof) return false;
-    const auto& proof{*header.ponw_proof};
-    const auto seed{(TaggedHash("Qbitcoin/PoNW/v1/seed") << params.hashGenesisBlock << id).GetSHA256()};
-    const auto score{(TaggedHash("Qbitcoin/PoNW/v1/score") << seed << proof.product).GetSHA256()};
-    return CheckProofOfWorkImpl(score, header.nBits, params) && ponw::Verify(seed, proof);
+    if (id == params.hashGenesisBlock) return !header.ponw_product;
+    if (!header.ponw_product) return false;
+    const auto& product{*header.ponw_product};
+    const auto seed{(TaggedHash("Qbitcoin/PoNW/v2/seed") << params.hashGenesisBlock << id).GetSHA256()};
+    const auto score{(TaggedHash("Qbitcoin/PoNW/v2/score") << seed << product).GetSHA256()};
+    return CheckProofOfWorkImpl(score, header.nBits, params) && ponw::MatrixCommitment(seed) == product;
 }

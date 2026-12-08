@@ -2119,7 +2119,7 @@ BITCOINKERNEL_API void btck_block_hash_destroy(btck_BlockHash* block_hash);
 /**
  * @brief Create a btck_BlockHeader from serialized data.
  *
- * @param[in] raw_block_header      Non-null, serialized wire header, including any PoNW witness.
+ * @param[in] raw_block_header      Non-null, serialized wire header, including any PoNW matrix commitment.
  * @param[in] raw_block_header_len  Length of the complete serialized header.
  * @return                          btck_BlockHeader, or null on error.
  */

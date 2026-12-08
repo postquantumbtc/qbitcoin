@@ -1,102 +1,28 @@
 # Proof of Neural Work
 
-Proof of Neural Work starts at height 1 on Mainnet and Aden. Anyone can mine. The miner searches for a 64 × 64 integer matrix product whose score meets the target, then proves the winning product with a RISC Zero succinct STARK. A node checks the score and proof on its CPU. [Mine with Apple Neural Engine](../README.md#mine-with-apple-neural-engine)
+Mainnet and Aden use the PoNW v2 matrix puzzle from block 1. The shipped worker runs the search on Apple’s Neural Engine. Each full node independently recomputes the winning matrix product using signed integer arithmetic on its CPU. Anyone can submit a valid block. [Mining setup](../README.md#mine-with-apple-neural-engine)
 
-## Run the two-node demo
+## Computing the work
 
-Use the standard Core build prerequisites, Rust with Cargo and Python 3.11. The miner uses Apple Silicon, Core ML on macOS 15 or later, and a compatible Neural Engine. The measurements below were made on an M5. Install the local `r0vm` prover with the pinned `cargo-risczero` distribution. [Core build instructions](../INSTALL.md) · [RISC Zero installation](https://dev.risczero.com/api/zkvm/install)
+1. Serialize the usual 80-byte header with its actual compact target and nonce. Its double SHA-256 digest is the block ID. Use the raw digest bytes throughout the puzzle. RPC displays block hashes with the bytes reversed.
+2. Compute the seed with the tagged hash `Qbitcoin/PoNW/v2/seed` of the network genesis hash followed by the block ID. Tagged hashing uses SHA-256 of the UTF-8 tag, repeated twice as a prefix to the input.
+3. Expand two 64 × 64 matrices. For side 0 (left) and side 1 (right), concatenate SHA-256 of `seed || side:u8 || counter:u32le` for counters 0 through 127. Read each byte as a signed two’s-complement 8-bit value and fill the matrices in row-major order.
+4. Multiply the matrices. Serialize the 4,096 signed results as 32-bit little-endian integers in row-major order and hash them once with SHA-256. The resulting 32 bytes are the product commitment.
+5. Compute the tagged hash `Qbitcoin/PoNW/v2/score` of `seed || commitment`. Its unsigned little-endian value must be at most the target. A node can check the score first, then recompute the commitment and compare all 32 bytes.
 
-```sh
-rzup install cargo-risczero 3.1.0
-python3.11 -m venv build-ponw/venv
-. build-ponw/venv/bin/activate
-python -m pip install coremltools==9.0 numpy==2.4.6
+Genesis uses its pinned 80-byte header. For each later block the wire header and disk index encode the usual first 72 bytes, the four marker bytes `50 4e 32 ff`, the actual four-byte target, four-byte nonce and 32-byte commitment. The header is exactly 116 bytes. The target and nonce are little-endian. The public template rule is `!ponw-v2`. [Network identities and difficulty](qbitcoin-networks.md)
 
-cmake -S . -B build-ponw -DBUILD_TESTS=ON -DENABLE_IPC=OFF \
-  -DBUILD_PONW_PROVER=ON
-cmake --build build-ponw --parallel --target qbitd qbit-cli qbit-util qbit-ponw-prover
-python contrib/ponw/test_regtest.py --bin-dir build-ponw/bin
-```
+## Checking an implementation
 
-The test starts two nodes with the built-in PoNW regtest genesis. It mines through `qbit mine`, checks the height-one payout, and tests rejection of incorrect work, a changed nonce and an invalid target. An empty peer downloads the block over P2P, indexes its coinbase and recovers it after a reorganization and disk reindex. To retain the block for CPU-only replay, pass `--directory /path/to/new-directory`.
+For a seed consisting of the bytes 0 through 31 in order, the expected product commitment in wire order is `4697f3605b1e409f902a23ed4bdb9d7658886a6c61230436ede572f2cdb1c34c`. For 32 zero bytes it is `183637523575a0aec5be9bc41babcca5d18f12f1100a27b4a39763cfb9669c40`.
 
-For a CPU-only peer, build Core with `-DBUILD_TESTS=ON -DBUILD_PONW_PROVER=OFF`. It only needs the Rust verifier at build time. To repeat the network, rejection and disk checks on this build, copy `block.hex` from a retained run to a directory and run the command below. The standalone Rust test also verifies a checked-in receipt on a CPU.
+On a supported Mac, install the mining dependencies from the README. Build a test-enabled node and run the two-node demo. It exercises mining, CPU verification, header relay, the transaction index and restart.
 
 ```sh
-python3 contrib/ponw/test_regtest.py --bin-dir build-peer/bin --replay /path/to/public-fixture
-cargo test --release --locked --manifest-path src/ponw/Cargo.toml -p qbit-ponw-verifier
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target qbitd qbit-cli qbit-util
+python contrib/ponw/test_regtest.py --bin-dir build/bin --directory /tmp/qbit-matrix-demo
+python contrib/ponw/benchmark.py --attempts 128
 ```
 
-For manual mining, start each node with `-regtest -regtestponw`, separate fresh data directories and the same starting target. On the first miner's isolated node, use the existing `-bootstrapmining=1` launch option. The miner pays the fixed regtest reserve in block 1.
-
-```sh
-QBIT_BIN_DIR="$PWD/build-ponw/bin" python qbit --network regtest \
-  --datadir /path/to/miner-data --rpcport 19443 \
-  mine YOUR_REGTEST_ADDRESS
-```
-
-## Consensus calculation
-
-1. Serialize the six base header fields in their Bitcoin wire order to obtain 80 bytes. The canonical block ID is the double SHA-256 of these bytes.
-2. Let `tagged(t, m) = SHA256(SHA256(t) || SHA256(t) || m)`, with ASCII tags. Compute `seed = tagged("Qbitcoin/PoNW/v1/seed", genesis_id || block_id)`. Both IDs use the raw 32 digest bytes, in reverse order from their RPC display.
-3. Generate each operand by concatenating 128 chunks of `SHA256(seed || side_u8 || counter_le32)` with counters 0 through 127. Use side 0 for A and side 1 for B. Interpret each byte as a signed two’s-complement INT8 in row-major order.
-4. Compute `C[i,j] = sum(A[i,k] * B[k,j], k=0..63)` over mathematical integers. Every result fits in INT32. Hash the 4,096 results as consecutive little-endian signed INT32 values, in row-major order, to get `product`.
-5. Compute `score = tagged("Qbitcoin/PoNW/v1/score", seed || product)`. Interpret the digest as an unsigned little-endian integer. Require `score <= target`, with the normal compact-target and contextual difficulty checks.
-6. Verify a Borsh-encoded RISC Zero 3.1.0 `SuccinctReceipt<Unknown>` against the pinned guest image, successful termination and the exact 64-byte public journal `seed || product`. The verifier pins the Poseidon2 suite and recursion parameters. The image, independent integer guest source, lockfiles and a real verifier test vector are in [src/ponw](../src/ponw). [RISC Zero proof system](https://dev.risczero.com/proof-system/)
-
-For seed `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`, the product digest is `4697f3605b1e409f902a23ed4bdb9d7658886a6c61230436ede572f2cdb1c34c`. The pinned guest image ID in digest byte order is `e2f0c07354e2af1115a63a5f8ca8bcd6442bca838fca219a218fe1b1f3dd5602`. To independently rebuild it, install the RISC Zero Rust 1.97.0 and C++ 2024.1.5 components and run the following check.
-
-```sh
-RISC0_BUILD_LOCKED=1 cargo build --manifest-path src/ponw/Cargo.toml \
-  --locked --release -p qbit-ponw-prove --features rebuild-guest
-```
-
-## Wire format and chain selection
-
-| Offset in bytes | Field |
-| --- | --- |
-| 0–71 | Version, previous ID, Merkle root and timestamp |
-| 72–75 | Marker `57 4e 50 ff`, an overflowing compact target in a base header |
-| 76–83 | Actual compact target and nonce as little-endian uint32 values |
-| 84–115 | Raw SHA-256 product digest |
-| 116 onward | Canonical CompactSize length and 1 to 393,216 proof bytes |
-
-Headers, full blocks, compact blocks and the block index carry the proof. The canonical ID excludes it, so equivalent proofs identify the same block. Core checks a new header before crediting chainwork and rejects an altered proof without invalidating a genuine block with the same ID. The block weight charges the maximum extension size for every valid proof. A headers message carries at most eight PoNW headers. Genesis uses an 80-byte SHA-256d header. The P2P magic binds the genesis and the selected starting target.
-
-## Difficulty and measurements
-
-Core retains Bitcoin’s 600-second target spacing, 2,016-block retarget and factor-of-four adjustment bounds. Chain selection uses the accumulated expected number of puzzle attempts implied by each target. A proof is produced only after a winning search attempt. The public chains start at `1f01df65`. On PoNW regtest, operators can set the initial target and the easiest permitted target together using `-regtestponwbits=XXXXXXXX`. The default `207fffff` gives approximately two attempts per success for a short demo.
-
-Measure full nonce attempts, CPU replay and standalone CPU proof verification on the target machines. Pass an observed proof duration to estimate a starting compact target for one serial miner. For a search rate of `R` attempts per second and proof time `P` seconds, a 600-second interval leaves room for approximately `R × (600 − P)` attempts. The benchmark returns `null` for the initial target when proving alone takes at least 600 seconds. Independent miners, overlapping work and network delays require a separate network calibration.
-
-```sh
-python contrib/ponw/benchmark.py --attempts 256
-python contrib/ponw/benchmark.py --attempts 256 --proof-seconds "$MEASURED_PROOF_SECONDS"
-cargo test --manifest-path src/ponw/Cargo.toml --locked --release -p qbit-ponw-verifier \
-  --test receipt measure_receipt -- --ignored --nocapture
-```
-
-The Apple miner splits each input into three balanced base-eight digits. Core ML multiplies the digits and sums each set of 64 terms with a 1 × 1 convolution. The absolute value of each partial sum is at most 1,024, which is exactly representable in FP16. The host reconstructs the INT32 result. The miner requires both operators to be assigned to the Neural Engine. On the M5, all 4,096 entries matched independent CPU arithmetic on each of 256 seeded challenges, in addition to fixed vectors and signed extrema. Instruments recorded 261 neural inference predictions in that benchmark. [Apple Core ML Instruments guide](https://developer.apple.com/videos/play/wwdc2022/10027/)
-
-To reproduce the hardware trace with Xcode Instruments, record the Core ML template and inspect the prediction entries in the Neural Engine hardware intervals.
-
-```sh
-xcrun xctrace record --template 'Core ML' --output /tmp/ponw.trace --time-limit 60s \
-  --launch -- "$VIRTUAL_ENV/bin/python" "$PWD/contrib/ponw/benchmark.py" --attempts 256
-xcrun xctrace export --input /tmp/ponw.trace \
-  --xpath '/trace-toc/run[@number="1"]/data/table[@schema="ane-hw-intervals"]' \
-  --output /tmp/ponw-intervals.xml
-```
-
-| Measured operation | Result |
-| --- | --- |
-| Complete nonce search on an Apple M5, 16 GB, macOS 27.0.1 | 301.6 attempts/s over 256 attempts, p95 3.50 ms |
-| Regenerate the matrices, multiply and score on the same CPU | p95 0.162 ms |
-| Verify a STARK on the macOS CPU, 51 samples | p50 8.77 ms, p95 9.24 ms |
-| Verify the same STARK on arm64 Linux in a VM on the M5, 51 samples | p50 9.19 ms, p95 16.60 ms |
-
-The one-miner launch calibration used 301.6 attempts per second and a 483.974-second proof on the M5. Public nodes advertise the resulting initial target `1f01df65`. Proof duration varies with competing workloads.
-
-For this matrix size, directly replaying the product on the CPU was about 57 times faster than checking its STARK at p95. At one block per ten minutes, headers of this size alone amount to about 32 MB per day. Core also retains the proof in its block index.
-
-The STARK authenticates the winning output and seed. The consensus statement permits any machine and any exact implementation to compute it. Establishing a lower bound on the cost of searching losing nonces remains an open research question. Hardware placement is measured locally. NVIDIA and Qualcomm implementations and cross-device measurements remain open. A post-quantum security claim for the complete construction would also require analysis of the hash functions, proof parameters and quantum search advantage. [Grover’s search algorithm](https://arxiv.org/abs/quant-ph/9605043)
+A CPU-only node can replay the demo with `--replay /path/to/retained-demo` in place of `--directory`. Core's unit tests also check the matrix vectors on a CPU. Hardware placement is a property of the supplied worker. Consensus validates the mathematical result, and other hardware can implement the same arithmetic. The worker checks Core ML placement of the multiply and sum operations. Its balanced base-eight decomposition keeps partial dot products exactly representable in FP16.

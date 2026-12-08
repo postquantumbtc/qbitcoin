@@ -142,7 +142,7 @@ util::NotNullUniquePtr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     nHeight = pindexPrev->nHeight + 1;
     const auto& reserve = chainparams.GetConsensus().project_reserve_script;
     const bool pays_reserve{nHeight == 1 && !reserve.empty()};
-    if (chainparams.GetConsensus().ponw) nBlockWeight += ponw::MAX_HEADER_EXTENSION * WITNESS_SCALE_FACTOR;
+    if (chainparams.GetConsensus().ponw) nBlockWeight += ponw::HEADER_EXTENSION * WITNESS_SCALE_FACTOR;
 
     pblock->nVersion = m_chainstate.m_chainman.m_versionbitscache.ComputeBlockVersion(pindexPrev, chainparams.GetConsensus());
     // -regtest only: allow overriding block.nVersion with

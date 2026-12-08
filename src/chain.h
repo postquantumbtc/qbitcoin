@@ -142,7 +142,7 @@ public:
     uint32_t nTime{0};
     uint32_t nBits{0};
     uint32_t nNonce{0};
-    ponw::ProofRef ponw_proof;
+    ponw::ProductRef ponw_product;
 
     //! (memory only) Sequential id assigned to distinguish order in which blocks are received.
     //! Initialized to SEQ_ID_INIT_FROM_DISK{1} when loading blocks from disk, except for blocks
@@ -158,7 +158,7 @@ public:
           nTime{block.nTime},
           nBits{block.nBits},
           nNonce{block.nNonce},
-          ponw_proof{block.ponw_proof}
+          ponw_product{block.ponw_product}
     {
     }
 
@@ -194,7 +194,7 @@ public:
         block.nTime = nTime;
         block.nBits = nBits;
         block.nNonce = nNonce;
-        block.ponw_proof = ponw_proof;
+        block.ponw_product = ponw_product;
         return block;
     }
 

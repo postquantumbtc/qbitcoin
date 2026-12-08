@@ -43,7 +43,7 @@ static void SetNeuralWork(Consensus::Params& params, MessageStartChars& magic, u
     params.fPowAllowMinDifficultyBlocks = false;
     params.fPowNoRetargeting = false;
     params.enforce_BIP94 = false;
-    const auto id{(TaggedHash("Qbitcoin/PoNW/v1/network") << params.hashGenesisBlock << bits).GetSHA256()};
+    const auto id{(TaggedHash("Qbitcoin/PoNW/v2/network") << params.hashGenesisBlock << bits).GetSHA256()};
     std::copy_n(id.begin(), magic.size(), magic.begin());
 }
 
@@ -74,7 +74,7 @@ static void InstallNeuralGenesis(Consensus::Params& params, CBlock& genesis, Mes
 {
     const auto commitment{ParseHex(reserve)};
     params.project_reserve_script = CScript() << OP_2 << commitment;
-    genesis = CreateGenesisBlock(timestamp, CScript() << OP_RETURN << commitment, 1796659200, nonce, bits, 1, 0);
+    genesis = CreateGenesisBlock(timestamp, CScript() << OP_RETURN << commitment, 1796688000, nonce, bits, 1, 0);
     params.hashGenesisBlock = genesis.GetHash();
     SetNeuralWork(params, magic, bits);
     if (params.hashGenesisBlock != expected || !CheckProofOfWorkImpl(expected, bits, params)) {
@@ -163,9 +163,9 @@ public:
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Mainnet PoNW v1",
-            "2d59339586cb4fb8b9dda08a6da66d718d0d8ca86a5f1708c9f0b37bba301bff", 0x1f01df65, 15055,
-            uint256{"00004ab8e6840c366d7133e7ae63108fdc0e4509bb291567c6a660d8597e987b"});
+        InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Mainnet PoNW v2",
+            "2d59339586cb4fb8b9dda08a6da66d718d0d8ca86a5f1708c9f0b37bba301bff", 0x1f01df65, 21238,
+            uint256{"0000072e42966adef84443a521477bfa0113e1c6329d1248aef34836b37d7d10"});
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,0);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,5);
@@ -298,9 +298,9 @@ public:
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Aden PoNW v1",
-            "1f097b15d6af4a23284e60493ece10402d0c17b5dc14a2753b20994ba1bc26c2", 0x1f01df65, 62440,
-            uint256{"0000f5cc13cce0e1e4151a3b6b3d147d82719c0ddce6b8eed45fa375726e70dd"});
+        InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Aden PoNW v2",
+            "1f097b15d6af4a23284e60493ece10402d0c17b5dc14a2753b20994ba1bc26c2", 0x1f01df65, 71218,
+            uint256{"0001480589d1675d1b28aca2f2e5e624d2b322f1609b177476ae1fae0794c0d6"});
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,111);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,196);
@@ -445,9 +445,9 @@ public:
         assert(consensus.hashGenesisBlock == uint256{"4a727c5d8126acad7cb4ac4dc93ca477aa6801f3bdc65feb9c4e0fd76a0eb1e7"});
         assert(genesis.hashMerkleRoot == uint256{"3dec136601e3c7a68fcf1282e9f0aec15350d82b2b7ccbd76d5e732fe795ab50"});
         if (opts.ponw) {
-            InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Regtest PoNW v1",
-                "1111111111111111111111111111111111111111111111111111111111111111", 0x207fffff, 1,
-                uint256{"195711a051b6d1d03754e04f6fa08968e9c196555034dab2648d3a5a75099cee"});
+            InstallNeuralGenesis(consensus, genesis, pchMessageStart, "Qbitcoin Regtest PoNW v2",
+                "1111111111111111111111111111111111111111111111111111111111111111", 0x207fffff, 0,
+                uint256{"6c661bd1e2e326b7ccb37afc417f5c589aea4f3c6485da2f10876ad6d21c7f5c"});
             const auto limit{DeriveTarget(opts.ponw_bits, consensus.powLimit)};
             if (!limit || limit->GetCompact() != opts.ponw_bits) throw std::runtime_error("Invalid PoNW regtest compact target");
             SetNeuralWork(consensus, pchMessageStart, opts.ponw_bits);

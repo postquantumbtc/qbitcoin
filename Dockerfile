@@ -1,4 +1,4 @@
-FROM rust:1.100.1-trixie AS toolchain
+FROM debian:trixie-slim AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake libboost-dev libsqlite3-dev ninja-build python3 \
     && rm -rf /var/lib/apt/lists/*

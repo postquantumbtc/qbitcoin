@@ -159,7 +159,7 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
         strPrint = "Could not decode block header";
         return EXIT_FAILURE;
     }
-    if (header.ponw_proof) {
+    if (header.ponw_product) {
         strPrint = "Use qbit mine for a PoNW block";
         return EXIT_FAILURE;
     }
@@ -177,7 +177,7 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
 static CBlock BlockFromTemplate(const UniValue& tmpl, const CScript& payout)
 {
     for (const auto& rule : tmpl["rules"].get_array().getValues()) {
-        if (rule.get_str().starts_with("!") && rule.get_str() != "!segwit" && rule.get_str() != "!ponw-v1") {
+        if (rule.get_str().starts_with("!") && rule.get_str() != "!segwit" && rule.get_str() != "!ponw-v2") {
             throw std::runtime_error("Unsupported mandatory template rule: " + rule.get_str());
         }
     }
@@ -251,7 +251,7 @@ static int GrindBlock(const std::vector<std::string>& args, std::string& strPrin
     if (!tmpl.read(json)) throw std::runtime_error("Expected getblocktemplate JSON on stdin");
     CBlock block{BlockFromTemplate(tmpl, payout)};
     const auto& rules{tmpl["rules"].get_array().getValues()};
-    const bool ponw{std::ranges::any_of(rules, [](const auto& rule) { return rule.get_str() == "!ponw-v1"; })};
+    const bool ponw{std::ranges::any_of(rules, [](const auto& rule) { return rule.get_str() == "!ponw-v2"; })};
     if (ponw != prepare_ponw) throw std::runtime_error("Use prepareponwblock for PoNW templates and grindblock for SHA-256d templates");
     if (!ponw && !GrindHeader(block)) {
         strPrint = "Could not satisfy difficulty target";

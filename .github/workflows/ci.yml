@@ -25,7 +25,6 @@ jobs:
       - name: Test chain selection, signatures, wallet transactions and mining
         run: |
           build/bin/test_qbit --run_test=argsman_tests,mldsa87_tests,reserve_tests,pow_tests --log_level=error
-          cargo test --release --locked --manifest-path src/ponw/Cargo.toml -p qbit-ponw-verifier --target-dir build/src/ponw/cargo
           python3 test/functional/feature_qbitcoin_mldsa87.py --configfile=build/test/config.ini
       - name: Test kernel block processing
         run: build/bin/test_kernel --log_level=error

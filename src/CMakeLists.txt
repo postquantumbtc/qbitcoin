@@ -137,6 +137,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   outputtype.cpp
   policy/feerate.cpp
   policy/policy.cpp
+  ponw/matrix.cpp
   pow.cpp
   protocol.cpp
   psbt.cpp
@@ -151,7 +152,6 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   script/signingprovider.cpp
   script/solver.cpp
 )
-target_link_libraries(bitcoin_common PRIVATE ponw_verifier)
 target_link_libraries(bitcoin_common
   PRIVATE
     core_interface

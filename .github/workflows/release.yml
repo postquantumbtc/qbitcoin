@@ -58,7 +58,7 @@ jobs:
               ;;
             macOS)
               sdk=$(xcrun --sdk macosx --show-sdk-path)
-              cmake -S . -B build -G Ninja -DBUILD_PONW_PROVER=ON -DSQLite3_LIBRARY="$sdk/usr/lib/libsqlite3.tbd" -DSQLite3_INCLUDE_DIR="$sdk/usr/include" "${args[@]}"
+              cmake -S . -B build -G Ninja -DSQLite3_LIBRARY="$sdk/usr/lib/libsqlite3.tbd" -DSQLite3_INCLUDE_DIR="$sdk/usr/include" "${args[@]}"
               ;;
             *) cmake -S . -B build -G Ninja "${args[@]}" ;;
           esac
@@ -72,9 +72,6 @@ jobs:
           echo "TAG=v$version" >> "$GITHUB_ENV"
       - name: Build the node, CLI and utilities
         run: cmake --build build --config Release --parallel 3 --target qbitd qbit-cli qbit-core qbit-tx qbit-util qbit-wallet
-      - name: Build the Apple mining prover
-        if: runner.os == 'macOS'
-        run: cmake --build build --config Release --target qbit-ponw-prover
       - name: Embed the Windows application manifests
         if: runner.os == 'Windows'
         shell: pwsh

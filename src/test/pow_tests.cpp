@@ -6,6 +6,8 @@
 #include <chainparams.h>
 #include <consensus/validation.h>
 #include <pow.h>
+#include <ponw/matrix.h>
+#include <util/strencodings.h>
 #include <streams.h>
 #include <test/util/random.h>
 #include <test/util/common.h>
@@ -23,33 +25,37 @@ BOOST_AUTO_TEST_CASE(ponw_header_and_target)
     header.nBits = 0x207fffff;
     const auto id = header.GetHash();
     const auto legacy_size = GetSerializeSize(header);
-    auto proof = std::make_shared<ponw::Proof>();
-    proof->seal = {1, 2, 3};
-    header.ponw_proof = proof;
+    uint256 seed;
+    for (size_t i = 0; i < seed.size(); ++i) seed.data()[i] = static_cast<uint8_t>(i);
+    const auto product{ponw::MatrixCommitment(seed)};
+    BOOST_CHECK_EQUAL(HexStr(product), "4697f3605b1e409f902a23ed4bdb9d7658886a6c61230436ede572f2cdb1c34c");
+    BOOST_CHECK_EQUAL(HexStr(ponw::MatrixCommitment(uint256{})), "183637523575a0aec5be9bc41babcca5d18f12f1100a27b4a39763cfb9669c40");
+    header.ponw_product = std::make_shared<const uint256>(product);
     DataStream wire;
     wire << header;
+    BOOST_CHECK_EQUAL(legacy_size, 80U);
+    BOOST_CHECK_EQUAL(wire.size(), 116U);
     CBlockHeader decoded;
     wire >> decoded;
-    BOOST_REQUIRE(decoded.ponw_proof);
+    BOOST_REQUIRE(decoded.ponw_product);
     BOOST_CHECK(decoded.GetHash() == id);
-    BOOST_CHECK(decoded.ponw_proof->seal == proof->seal);
-    BOOST_CHECK_EQUAL(legacy_size, 80U);
-    const auto weight = GetBlockWeight(CBlock{decoded});
-    CBlockHeader another{decoded};
-    auto longer = std::make_shared<ponw::Proof>(*decoded.ponw_proof);
-    longer->seal.resize(70'000, 1);
-    another.ponw_proof = std::move(longer);
-    BOOST_CHECK_EQUAL(weight, GetBlockWeight(CBlock{another}));
+    BOOST_CHECK(*decoded.ponw_product == product);
+    BOOST_CHECK_EQUAL(GetBlockWeight(CBlock{decoded}), (116 + 1) * WITNESS_SCALE_FACTOR);
     BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
     params.ponw = true;
     BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
-    decoded.ponw_proof.reset();
+    // Both commitments score below the target for nonce 1. Only one is the actual product.
+    decoded.nNonce = 1;
+    decoded.ponw_product = std::make_shared<const uint256>(uint256{"9a131fd654815b1b06119144a8e341096543066ea7c20d0794e8a5ee1773367e"});
+    BOOST_CHECK(CheckHeaderProofOfWork(decoded, params));
+    decoded.ponw_product = std::make_shared<const uint256>();
     BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
-    DataStream oversized;
-    oversized << header.nVersion << header.hashPrevBlock << header.hashMerkleRoot << header.nTime
-              << ponw::WIRE_MARKER << header.nBits << header.nNonce << proof->product;
-    WriteCompactSize(oversized, ponw::MAX_PROOF_BYTES + 1);
-    BOOST_CHECK_THROW(oversized >> decoded, std::ios_base::failure);
+    decoded.ponw_product.reset();
+    BOOST_CHECK(!CheckHeaderProofOfWork(decoded, params));
+    DataStream truncated;
+    truncated << header.nVersion << header.hashPrevBlock << header.hashMerkleRoot << header.nTime
+              << ponw::WIRE_MARKER << header.nBits << header.nNonce;
+    BOOST_CHECK_THROW(truncated >> decoded, std::ios_base::failure);
 
     params.fPowNoRetargeting = false;
     params.fPowAllowMinDifficultyBlocks = false;

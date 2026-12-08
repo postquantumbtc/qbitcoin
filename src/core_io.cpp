@@ -240,7 +240,7 @@ bool DecodeHexBlockHeader(CBlockHeader& header, const std::string& hex_header)
     try {
         SpanReader reader{header_data};
         reader >> header;
-        if (header.ponw_proof && !reader.empty()) return false;
+        if (header.ponw_product && !reader.empty()) return false;
     } catch (const std::exception&) {
         return false;
     }

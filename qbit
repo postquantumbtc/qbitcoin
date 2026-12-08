@@ -33,9 +33,9 @@ class Network(NamedTuple):
 
 
 NETWORKS = {
-    "main": Network("00004ab8e6840c366d7133e7ae63108fdc0e4509bb291567c6a660d8597e987b", "qbc", 9332, "main-ponw-v1"),
-    "aden": Network("0000f5cc13cce0e1e4151a3b6b3d147d82719c0ddce6b8eed45fa375726e70dd", "aden", 49332, "aden-ponw-v1"),
-    "regtest": Network("195711a051b6d1d03754e04f6fa08968e9c196555034dab2648d3a5a75099cee", "qbcrt", 19443, "regtest-ponw"),
+    "main": Network("0000072e42966adef84443a521477bfa0113e1c6329d1248aef34836b37d7d10", "qbc", 9332, "main-ponw-v2"),
+    "aden": Network("0001480589d1675d1b28aca2f2e5e624d2b322f1609b177476ae1fae0794c0d6", "aden", 49332, "aden-ponw-v2"),
+    "regtest": Network("6c661bd1e2e326b7ccb37afc417f5c589aea4f3c6485da2f10876ad6d21c7f5c", "qbcrt", 19443, "regtest-ponw-v2"),
 }
 MLDSA87_PUBLIC_KEY_BYTES = 2592
 
@@ -150,7 +150,7 @@ def print_node_transaction(tx, rpc_json):
 
 
 def grind_block(executable, template_json, template, payout_script, rpc):
-    ponw = "!ponw-v1" in template["rules"]
+    ponw = "!ponw-v2" in template["rules"]
     command = ([sys.executable, ROOT / "contrib" / "ponw" / "miner.py", executable, payout_script]
                if ponw else [executable, "grindblock", payout_script])
     with subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=ponw,
@@ -227,20 +227,20 @@ def mine(args, network, bin_dir, common):
 
     accepted = set()
     while len(accepted) < args.blocks:
-        work = rpc("getblocktemplate", '{"rules":["segwit","ponw-v1"]}')
+        work = rpc("getblocktemplate", '{"rules":["segwit","ponw-v2"]}')
         template = json.loads(work)
-        if "!ponw-v1" in template["rules"]:
+        if "!ponw-v2" in template["rules"]:
             if template.get("ponw_genesis") != network.genesis:
                 raise RuntimeError("PoNW template belongs to another network")
             if sys.platform != "darwin" or platform.machine() != "arm64":
-                raise RuntimeError("PoNW v1 mining requires an Apple silicon Mac with a Neural Engine")
+                raise RuntimeError("PoNW v2 mining requires an Apple silicon Mac with a Neural Engine")
         print(f"Mining {args.network} height {template['height']} on this computer", file=sys.stderr, flush=True)
         payout_script = template.get("reserve_script", "5220" + address["witness_program"])
         block = grind_block(worker, work, template, payout_script, rpc)
         if block is None:
             continue
         header = bytes.fromhex(block[:168])
-        if "!ponw-v1" in template["rules"]:
+        if "!ponw-v2" in template["rules"]:
             header = header[:72] + header[76:84]  # The wire marker precedes nBits.
         block_hash = sha256(sha256(header[:80]).digest()).digest()[::-1].hex()
         outcome = rpc("submitblock", block)

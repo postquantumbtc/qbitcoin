@@ -39,7 +39,7 @@ class KernelMockTime
 {
 public:
     // The mainnet fixture has the latest timestamp of the stored blocks.
-    KernelMockTime() : KernelMockTime(std::chrono::seconds{1796663768}) {}
+    KernelMockTime() : KernelMockTime(std::chrono::seconds{1796716800}) {}
     explicit KernelMockTime(std::chrono::seconds timestamp) { set(timestamp); }
     ~KernelMockTime()
     {
@@ -822,11 +822,10 @@ BOOST_AUTO_TEST_CASE(btck_block_header_tests)
     auto header_roundtrip{BlockHeader{header.ToBytes()}};
     check_equal(header_roundtrip.ToBytes(), mainnet_block_1_header);
 
-    // A PoNW wire header carries a bounded proof after the canonical ID fields.
+    // A PoNW wire header carries a 32-byte matrix commitment after the canonical ID fields.
     auto extended{mainnet_block_1_header};
-    extended.insert(extended.begin() + 72, {std::byte{0x57}, std::byte{0x4e}, std::byte{0x50}, std::byte{0xff}});
+    extended.insert(extended.begin() + 72, {std::byte{0x50}, std::byte{0x4e}, std::byte{0x32}, std::byte{0xff}});
     extended.resize(extended.size() + 32);
-    extended.insert(extended.end(), {std::byte{1}, std::byte{7}});
     BlockHeader with_proof{extended};
     check_equal(with_proof.ToBytes(), mainnet_block_1_header);
     check_equal(with_proof.Hash().ToBytes(), header.Hash().ToBytes());
@@ -1025,12 +1024,12 @@ void chainman_mainnet_validation_test(TestDirectory& test_directory)
     BlockHeader header{block.GetHeader()};
     BOOST_REQUIRE_EQUAL(block.CountTransactions(), 1U);
     TransactionView tx{block.GetTransaction(0)};
-    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(header.Hash().ToBytes()), "7937e1fdd1b5e9b3c14b07c81afd08f5791c4366390fea616089522126915265");
-    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(tx.Txid().ToBytes()), "cc82cf0d0f0fafc4edc64273a83b7cae6bdd8671f9e971e4be974c0911ea3bea");
+    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(header.Hash().ToBytes()), "759fd5878508570603075eedd77ae4303cb0d347eafab9a49f64bdd20160cb43");
+    BOOST_CHECK_EQUAL(byte_span_to_hex_string_reversed(tx.Txid().ToBytes()), "c05b2ac81a1fef9c558dbc8123854269ba23cff89bdf8b5a141769953715ced7");
     BOOST_CHECK_EQUAL(header.Version(), 0x20000000);
-    BOOST_CHECK_EQUAL(header.Timestamp(), 1796663768);
+    BOOST_CHECK_EQUAL(header.Timestamp(), 1796716800);
     BOOST_CHECK_EQUAL(header.Bits(), 0x1f01df65);
-    BOOST_CHECK_EQUAL(header.Nonce(), 48565);
+    BOOST_CHECK_EQUAL(header.Nonce(), 10115);
     BOOST_REQUIRE(chainman->ProcessBlockHeader(header).GetValidationMode() == ValidationMode::VALID);
     BOOST_CHECK_EQUAL(tx.CountInputs(), 1);
     Transaction tx2 = tx;

@@ -3949,8 +3949,8 @@ static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& st
 {
     // Check proof of work matches claimed amount
     if (fCheckPOW && !CheckHeaderProofOfWork(block, consensusParams)) {
-        if (block.ponw_proof || consensusParams.ponw) {
-            // A peer can send another witness for the same block ID.
+        if (block.ponw_product || consensusParams.ponw) {
+            // An incorrect product must not invalidate the underlying block ID.
             return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "bad-ponw-proof", "invalid neural proof of work");
         }
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "high-hash", "proof of work failed");
@@ -4315,7 +4315,7 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
     // Check for duplicate
     uint256 hash = block.GetHash();
     BlockMap::iterator miSelf{m_blockman.m_block_index.find(hash)};
-    if (hash == GetConsensus().hashGenesisBlock && block.ponw_proof) {
+    if (hash == GetConsensus().hashGenesisBlock && block.ponw_product) {
         return CheckBlockHeader(block, state, GetConsensus());
     }
     if (hash != GetConsensus().hashGenesisBlock) {
@@ -4329,8 +4329,10 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
                 return state.Invalid(BlockValidationResult::BLOCK_CACHED_INVALID, "duplicate-invalid",
                                      strprintf("block %s was previously marked invalid", hash.ToString()));
             }
-            // A second serialization of a known ID can carry a different proof.
-            return block.ponw_proof == pindex->ponw_proof || CheckBlockHeader(block, state, GetConsensus());
+            // A different commitment for this ID must pass the same work checks.
+            if (block.ponw_product == pindex->ponw_product ||
+                (block.ponw_product && pindex->ponw_product && *block.ponw_product == *pindex->ponw_product)) return true;
+            return CheckBlockHeader(block, state, GetConsensus());
         }
 
         if (!CheckBlockHeader(block, state, GetConsensus())) {

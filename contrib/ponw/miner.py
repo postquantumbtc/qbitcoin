@@ -1,4 +1,4 @@
-"""Mine a PoNW v1 candidate on Apple's Neural Engine, then prove the winning product."""
+"""Mine a PoNW v2 candidate on Apple's Neural Engine."""
 import hashlib
 import json
 import os
@@ -17,8 +17,7 @@ import numpy as np
 
 
 SIDE = 64
-WIRE_MARKER = 0xff504e57
-MAX_PROOF = 384 * 1024
+WIRE_MARKER = 0xff324e50
 
 
 def sha(data):
@@ -26,7 +25,7 @@ def sha(data):
 
 
 def tagged(tag, data):
-    prefix = sha(("Qbitcoin/PoNW/v1/" + tag).encode("ascii"))
+    prefix = sha(("Qbitcoin/PoNW/v2/" + tag).encode("ascii"))
     return sha(prefix + prefix + data)
 
 
@@ -86,16 +85,7 @@ class NeuralEngine:
         return result
 
 
-def compact_size(n):
-    if n < 253:
-        return bytes([n])
-    return b"\xfd" + struct.pack("<H", n) if n <= 65535 else b"\xfe" + struct.pack("<I", n)
-
-
 def mine(worker, payout, template):
-    prover = worker.with_name("qbit-ponw-prove")
-    if not prover.is_file():
-        raise RuntimeError("Build the qbit-ponw-prover target to mine a PoNW block")
     raw = subprocess.check_output([worker, "prepareponwblock", payout], input=json.dumps(template), text=True)
     block = bytes.fromhex(raw)
     genesis = bytes.fromhex(template["ponw_genesis"])[::-1]
@@ -110,15 +100,9 @@ def mine(worker, payout, template):
         if int.from_bytes(tagged("score", seed + digest), "little") > target:
             continue
         found = time.monotonic()
-        proof = subprocess.check_output([prover, seed.hex(), digest.hex()])
-        if not 0 < len(proof) <= MAX_PROOF:
-            raise ValueError("PoNW proof exceeds the protocol size limit")
         unit = "attempt" if nonce == 0 else "attempts"
-        print(f"PoNW completed {nonce + 1} {unit} in {found - started:.3f} s, "
-              f"proved in {time.monotonic() - found:.3f} s, proof {len(proof)} bytes",
-              file=sys.stderr)
-        return (header[:72] + struct.pack("<I", WIRE_MARKER) + header[72:] + digest +
-                compact_size(len(proof)) + proof + block[80:]).hex()
+        print(f"PoNW completed {nonce + 1} {unit} in {found - started:.3f} s", file=sys.stderr)
+        return (header[:72] + struct.pack("<I", WIRE_MARKER) + header[72:] + digest + block[80:]).hex()
     return None
 
 

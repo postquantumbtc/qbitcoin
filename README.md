@@ -1,6 +1,6 @@
 # Qbitcoin
 
-Anyone can run Qbitcoin Core, verify the blockchain, create a wallet, and send or receive QBIT. Anyone can mine on the public networks. The current worker searches a deterministic matrix puzzle on Apple’s Neural Engine. Every full node verifies the winning result and its STARK proof on its CPU. Mainnet is the live network. Aden is the test network.
+Anyone can run Qbitcoin Core, verify the blockchain, create a wallet, and send or receive QBIT. Anyone can mine on the public networks. The current worker searches a deterministic matrix puzzle on Apple’s Neural Engine. Every full node recomputes the winning matrix product on its CPU. Mainnet is the live network. Aden is the test network.
 
 ## Connect a node and mine
 
@@ -121,10 +121,9 @@ Mainnet and Aden nodes validate from genesis. The default regtest network includ
 
 ## Mine with Apple Neural Engine
 
-Use a synchronized node, a receiving address on the selected network and a compatible Apple silicon Mac running macOS 15 or later. In the mining terminal, install the Python dependencies and the local RISC Zero prover runtime. The macOS archive includes the compiled Qbitcoin prover. [RISC Zero installation](https://dev.risczero.com/api/zkvm/install)
+Use a synchronized node, a receiving address on the selected network and a compatible Apple silicon Mac running macOS 15 or later. Install the Python dependencies in the terminal where you run the miner.
 
 ```bash
-rzup install cargo-risczero 3.1.0
 python3.11 -m venv .venv-miner
 source .venv-miner/bin/activate
 python -m pip install coremltools==9.0 numpy==2.4.6
@@ -133,7 +132,7 @@ python -m pip install coremltools==9.0 numpy==2.4.6
 
 For Aden, run `./qbit --network aden mine YOUR_ADEN_ADDRESS`. Anyone can submit a block with valid work. The command prints the accepted block hash. From block 2, your receiving address earns the subsidy and transaction fees. Use `--blocks N` to mine multiple blocks.
 
-Nodes verify the STARK on a CPU. The shipped mining worker requires Apple’s Neural Engine. Support for other NPUs is planned. [Proof format, hardware measurements and reproducible demo](doc/ponw.md)
+The shipped mining worker requires Apple’s Neural Engine. Support for other NPUs is planned. [Matrix puzzle, header format and two-node demo](doc/ponw.md)
 
 At genesis, `bootstrapmining=1` allows a Mainnet node to request work before the first peer or fresh block arrives. Any operator can set it in their own node configuration. Once peers and a recent tip are available, normal template checks suffice.
 
